@@ -4,6 +4,12 @@ Import Word documents (.docx) into Obsidian as clean Markdown notes. Works on de
 
 **Optional payments.** Importing one document at a time is free, with no time limit. An optional one-time Pro upgrade adds batch import and keeps comments, tracked changes and equations. See [Pro](#pro) below.
 
+## Install
+
+In Obsidian, open **Settings → Community plugins → Browse**, search for **Importwise**, then choose **Install** and **Enable**. The plugin is also listed in the [Obsidian community directory](https://community.obsidian.md/plugins/importwise).
+
+To install by hand instead, download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/formchime/importwise/releases/latest) and put them in `.obsidian/plugins/importwise/` inside your vault.
+
 ## What gets imported
 
 | Word | In your note |
