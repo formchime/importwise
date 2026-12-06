@@ -1,0 +1,484 @@
+import {
+	App, ButtonComponent, FuzzyMatch, FuzzySuggestModal, Menu, Modal, Notice, Platform, Plugin, PluginSettingTab, Setting,
+	SettingDefinitionGroup, SettingDefinitionItem, TAbstractFile, TFile, TFolder, normalizePath, requestUrl, requireApiVersion,
+} from 'obsidian';
+import { importDocx, ImportedDoc, isDocxName, ProFeatures, proOptions } from './core/importDocx';
+import { baseName, buildNote, resolveMedia, safeName, summarize, uniquePath } from './core/note';
+import { MediaFile } from './core/convert';
+import { XmlParser } from './core/xml';
+import { DocxOpenError } from './core/zip';
+import { LicenseManager, DEFAULT_LICENSE_CONFIG } from './license/licenseManager';
+import { EMPTY_LICENSE, HttpPost, LicenseCache } from './license/types';
+import { KeyStore, selectKeyStore } from './license/keyStore';
+import { BuyGate } from './license/buyGate';
+import { CHECKOUT_READY, CHECKOUT_URL } from './license/checkout';
+import { ConsentState, openCheckoutIfConsented } from './license/consent';
+import { buildConsentBlock } from './license/consentUi';
+import { obsidianHttpGetJson } from './license/obsidianHttp';
+import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
+
+interface Settings {
+	folder: string;
+	titleAsHeading: boolean;
+	underline: boolean;
+	addProperties: boolean;
+	openAfter: boolean;
+	/** Pro features the user wants when Pro is active. */
+	keepComments: boolean;
+	keepRevisions: boolean;
+	equationsAsLatex: boolean;
+	license: LicenseCache;
+}
+
+const DEFAULTS: Settings = {
+	folder: '',
+	titleAsHeading: true,
+	underline: true,
+	addProperties: true,
+	openAfter: true,
+	keepComments: true,
+	keepRevisions: true,
+	equationsAsLatex: true,
+	license: { ...EMPTY_LICENSE },
+};
+
+/** Other Smallbench Labs plugins, shown as plain links in settings (static, no network). */
+const MORE_PLUGINS = [
+	{ id: 'docxwise', name: 'Docxwise', desc: 'Export notes to clean .docx files without Pandoc.' },
+	{ id: 'passagewise', name: 'Passagewise', desc: 'Import ebook highlights into one note per book, without duplicates.' },
+	{ id: 'streakwise', name: 'Streakwise', desc: 'A habit heatmap and streak tracker for your daily notes.' },
+];
+
+const httpPost: HttpPost = async (url, body) => {
+	const res = await requestUrl({ url, method: 'POST', contentType: 'application/json', body: JSON.stringify(body), throw: false });
+	let json: unknown = null;
+	try { json = res.json; } catch { json = null; }
+	return { status: res.status, json };
+};
+
+/** The built-in DOMParser (desktop and mobile). Office XML never contains <parsererror>, so one means the part is damaged. */
+const browserXml: XmlParser = {
+	parse: (s) => {
+		const doc = new DOMParser().parseFromString(s, 'application/xml');
+		if (doc.getElementsByTagName('parsererror').length) throw new DocxOpenError('Part of this document is damaged.');
+		return doc;
+	},
+};
+
+function sizeLabel(bytes: number): string {
+	return bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+const toBytes = (b: ArrayBuffer) => new Uint8Array(b);
+const toBuffer = (u: Uint8Array): ArrayBuffer => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
+
+interface Source { name: string; size: number; read: () => Promise<ArrayBuffer>; vaultPath?: string }
+
+type PickItem = { kind: 'device' } | { kind: 'vault'; file: TFile };
+
+class DocxPickerModal extends FuzzySuggestModal<PickItem> {
+	constructor(app: App, private files: TFile[], private onChoose: (item: PickItem) => void) {
+		super(app);
+		this.setPlaceholder('Choose a Word document to import');
+		this.setInstructions([
+			{ command: '↑↓', purpose: 'to navigate' },
+			{ command: '↵', purpose: 'to choose' },
+			{ command: 'esc', purpose: 'to dismiss' },
+		]);
+	}
+	getItems(): PickItem[] { return [{ kind: 'device' }, ...this.files.map((file): PickItem => ({ kind: 'vault', file }))]; }
+	getItemText(item: PickItem): string { return item.kind === 'device' ? 'Choose a .docx file on this device…' : item.file.path; }
+	renderSuggestion(match: FuzzyMatch<PickItem>, el: HTMLElement): void {
+		super.renderSuggestion(match, el);
+		const item = match.item;
+		el.createDiv({ cls: 'importwise-suggestion-note', text: item.kind === 'device' ? 'The file is read once. It is not copied into your vault.' : sizeLabel(item.file.stat.size) });
+	}
+	onChooseItem(item: PickItem): void { this.onChoose(item); }
+}
+
+/** Shows what will be imported and where, before anything is written. */
+class PreviewModal extends Modal {
+	private noteName: string;
+	private folder: string;
+	private addProperties: boolean;
+	private importing = false;
+
+	constructor(private plugin: ImportwisePlugin, private source: Source, private doc: ImportedDoc, private pro: ProFeatures) {
+		super(plugin.app);
+		this.noteName = safeName(baseName(source.name));
+		this.folder = plugin.settings.folder;
+		this.addProperties = plugin.settings.addProperties;
+	}
+
+	onOpen(): void {
+		const { contentEl } = this;
+		this.setTitle(`Import “${this.source.name}”`);
+		contentEl.addClass('importwise-preview');
+		const sum = summarize(this.doc.result, this.pro);
+		contentEl.createEl('p', { cls: 'importwise-stats', text: sum.lines.join(' · ') });
+		if (sum.warnings.length) {
+			const ul = contentEl.createEl('ul', { cls: 'importwise-warnings' });
+			for (const w of sum.warnings) ul.createEl('li', { text: w });
+		}
+		new Setting(contentEl).setName('Note name').addText((t) => t.setValue(this.noteName).onChange((v) => { this.noteName = v; }));
+		new Setting(contentEl).setName('Folder').setDesc('Leave empty for the vault root. Images go where your attachment setting says.')
+			.addText((t) => t.setPlaceholder('Vault root').setValue(this.folder).onChange((v) => { this.folder = v.trim(); }));
+		new Setting(contentEl).setName('Add document properties').setDesc('Title, author and dates from Word, as note properties.')
+			.addToggle((t) => t.setValue(this.addProperties).onChange((v) => { this.addProperties = v; }));
+		const preview = contentEl.createEl('details', { cls: 'importwise-preview-text' });
+		preview.createEl('summary', { text: 'Preview the Markdown' });
+		const text = resolveMedia(this.doc.result.body, (id) => `![image ${id}]`);
+		preview.createEl('pre', { text: text.length > 4000 ? `${text.slice(0, 4000)}\n…` : text });
+		new Setting(contentEl)
+			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()))
+			.addButton((b: ButtonComponent) => b.setButtonText('Import').setCta().onClick(async () => {
+				if (this.importing) return;
+				this.importing = true;
+				b.setDisabled(true);
+				try {
+					const file = await this.plugin.writeNote(this.source, this.doc, { name: this.noteName, folder: this.folder, addProperties: this.addProperties });
+					this.close();
+					new Notice(`Imported “${this.source.name}” as ${file.basename}.`);
+					if (this.plugin.settings.openAfter) await this.app.workspace.getLeaf(false).openFile(file);
+				} catch (e) {
+					console.error('Importwise: import failed', e);
+					new Notice(`Could not import “${this.source.name}”: ${(e as Error).message || String(e)}`, 10000);
+					this.importing = false;
+					b.setDisabled(false);
+				}
+			}));
+	}
+
+	onClose(): void { this.contentEl.empty(); }
+}
+
+export default class ImportwisePlugin extends Plugin {
+	settings!: Settings;
+	license!: LicenseManager;
+	keyStore!: KeyStore;
+	deviceCode = '';
+	deviceLabel = '';
+	private busy = false;
+
+	async onload() {
+		await this.loadSettings();
+		this.deviceCode = getDeviceCode(appLocalStore(this.app));
+		this.deviceLabel = buildDeviceLabel(Platform, this.deviceCode);
+		this.license = new LicenseManager(this.settings.license, DEFAULT_LICENSE_CONFIG, httpPost, () => Date.now(), async (cache) => {
+			this.keyStore.save(cache.key);
+			this.settings.license = cache;
+			await this.saveSettings();
+		}, () => performance.now(), (ms) => new Promise((r) => window.setTimeout(r, ms)));
+		this.license.setDeviceLabel(this.deviceLabel);
+
+		this.addRibbonIcon('file-input', 'Import a Word document', () => this.openPicker());
+		this.addCommand({ id: 'import-docx', name: 'Import a Word document', callback: () => this.openPicker() });
+		this.addCommand({
+			id: 'import-docx-batch',
+			name: 'Import several Word documents (Pro)',
+			callback: () => {
+				if (!this.isPro()) { this.proNotice('Importing several documents at once'); return; }
+				this.pickDeviceFiles(true);
+			},
+		});
+		this.addCommand({
+			id: 'import-current-docx',
+			name: 'Import the open Word document',
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				if (!file || file.extension.toLowerCase() !== 'docx') return false;
+				if (!checking) void this.importOne(this.vaultSource(file));
+				return true;
+			},
+		});
+		this.registerEvent(this.app.workspace.on('file-menu', (menu: Menu, file: TAbstractFile) => {
+			if (file instanceof TFile && file.extension.toLowerCase() === 'docx') {
+				menu.addItem((item) => item.setTitle('Import as note').setIcon('file-input').onClick(() => void this.importOne(this.vaultSource(file))));
+			} else if (file instanceof TFolder && file.children.some((c) => c instanceof TFile && c.extension.toLowerCase() === 'docx')) {
+				menu.addItem((item) => item.setTitle('Import all Word documents here').setIcon('file-input').onClick(() => {
+					if (!this.isPro()) { this.proNotice('Importing a folder of documents'); return; }
+					const files = file.children.filter((c): c is TFile => c instanceof TFile && c.extension.toLowerCase() === 'docx');
+					void this.importMany(files.map((f) => this.vaultSource(f)), file.path);
+				}));
+			}
+		}));
+		this.addSettingTab(new ImportwiseSettingTab(this.app, this));
+		if (this.settings.license.key) this.app.workspace.onLayoutReady(() => { void this.license.onLoad(); });
+	}
+
+	isPro(): boolean { return this.license.isPro(); }
+
+	private proNotice(what: string) {
+		const how = CHECKOUT_READY ? 'Add a license key in Settings → Importwise.' : 'Pro is not on sale yet.';
+		new Notice(`${what} is part of Importwise Pro. Importing one document at a time is free. ${how}`, 10000);
+	}
+
+	private proFeatures(): ProFeatures {
+		const s = this.settings;
+		return proOptions(this.isPro(), { comments: s.keepComments, revisions: s.keepRevisions, equations: s.equationsAsLatex });
+	}
+
+	private vaultSource(file: TFile): Source {
+		return { name: file.name, size: file.stat.size, read: () => this.app.vault.readBinary(file), vaultPath: file.path };
+	}
+
+	openPicker() {
+		const files = this.app.vault.getFiles().filter((f) => f.extension.toLowerCase() === 'docx').sort((a, b) => b.stat.mtime - a.stat.mtime);
+		new DocxPickerModal(this.app, files, (item) => {
+			if (item.kind === 'vault') void this.importOne(this.vaultSource(item.file));
+			else this.pickDeviceFiles(false);
+		}).open();
+	}
+
+	/** System file picker (desktop dialog, Files app on iOS and Android). Files are read once and not copied into the vault. */
+	pickDeviceFiles(multiple: boolean) {
+		activeDocument.querySelectorAll('input.importwise-file-input').forEach((el) => el.remove());
+		const attr: Record<string, string> = { accept: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+		if (multiple) attr.multiple = '';
+		const input = activeDocument.body.createEl('input', { type: 'file', attr, cls: 'importwise-file-input' });
+		const cleanup = () => input.remove();
+		input.addEventListener('change', () => {
+			const picked = Array.from(input.files ?? []);
+			cleanup();
+			const sources = picked.map((f): Source => ({ name: f.name, size: f.size, read: () => f.arrayBuffer() }));
+			if (!sources.length) return;
+			if (sources.length === 1) void this.importOne(sources[0]);
+			else void this.importMany(sources, this.settings.folder);
+		}, { once: true });
+		input.addEventListener('cancel', cleanup, { once: true });
+		input.click();
+	}
+
+	private convert(bytes: Uint8Array, name: string): ImportedDoc {
+		const pro = this.proFeatures();
+		return importDocx(bytes, browserXml, {
+			keepComments: pro.comments, keepRevisions: pro.revisions, equationsAsLatex: pro.equations,
+			titleAsHeading: this.settings.titleAsHeading, underline: this.settings.underline,
+			mediaBaseName: safeName(baseName(name), 'image'),
+		});
+	}
+
+	async importOne(source: Source) {
+		if (this.busy) { new Notice('An import is already running.'); return; }
+		if (!isDocxName(source.name)) { new Notice(`“${source.name}” is not a .docx file. Importwise imports Word documents saved as .docx.`, 8000); return; }
+		this.busy = true;
+		const progress = source.size > 2 * 1024 * 1024 ? new Notice(`Reading “${source.name}” (${sizeLabel(source.size)})…`, 0) : null;
+		try {
+			const doc = this.convert(toBytes(await source.read()), source.name);
+			new PreviewModal(this, source, doc, this.proFeatures()).open();
+		} catch (e) {
+			this.reportError(source.name, e);
+		} finally {
+			progress?.hide();
+			this.busy = false;
+		}
+	}
+
+	/** Pro: imports every document straight into one folder, then reports what happened. */
+	async importMany(sources: Source[], folder: string) {
+		if (this.busy) { new Notice('An import is already running.'); return; }
+		this.busy = true;
+		const progress = new Notice(`Importing ${sources.length} documents…`, 0);
+		const failed: string[] = [];
+		let done = 0;
+		try {
+			for (const source of sources) {
+				if (!isDocxName(source.name)) { failed.push(`${source.name} (not a .docx file)`); continue; }
+				try {
+					const doc = this.convert(toBytes(await source.read()), source.name);
+					await this.writeNote(source, doc, { name: safeName(baseName(source.name)), folder, addProperties: this.settings.addProperties });
+					done++;
+					progress.setMessage(`Importing documents… ${done} of ${sources.length}`);
+				} catch (e) {
+					console.error(`Importwise: could not import ${source.name}`, e);
+					failed.push(`${source.name} (${e instanceof DocxOpenError ? e.message : 'unexpected error'})`);
+				}
+			}
+		} finally {
+			progress.hide();
+			this.busy = false;
+		}
+		const where = folder ? ` in ${folder}` : '';
+		new Notice(`Imported ${done} of ${sources.length} documents${where}.${failed.length ? `\nNot imported: ${failed.join('; ')}` : ''}`, 15000);
+	}
+
+	private reportError(name: string, e: unknown) {
+		if (e instanceof DocxOpenError) { new Notice(`Could not import “${name}”. ${e.message}`, 10000); return; }
+		console.error('Importwise: import failed', e);
+		new Notice(`Could not import “${name}”: ${(e as Error).message || String(e)}`, 10000);
+	}
+
+	/** Creates the note and its images. Never overwrites: names that are taken get a number. */
+	async writeNote(source: Source, doc: ImportedDoc, opts: { name: string; folder: string; addProperties: boolean }): Promise<TFile> {
+		const folder = normalizePath(opts.folder || '/').replace(/^\/$/, '');
+		if (folder) await this.ensureFolder(folder);
+		const exists = (p: string) => !!this.app.vault.getAbstractFileByPath(normalizePath(p));
+		const notePath = normalizePath(uniquePath(folder, safeName(opts.name), exists));
+		const links = new Map<number, string>();
+		for (const m of doc.result.media) links.set(m.id, await this.saveImage(m, notePath));
+		const content = buildNote(doc.result, doc.core, { addProperties: opts.addProperties, sourceName: source.name }, (id) => links.get(id) ?? '');
+		return this.app.vault.create(notePath, content);
+	}
+
+	private async saveImage(m: MediaFile, notePath: string): Promise<string> {
+		const path = await this.app.fileManager.getAvailablePathForAttachment(m.name, notePath);
+		const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+		if (dir) await this.ensureFolder(dir);
+		const file = await this.app.vault.createBinary(path, toBuffer(m.data));
+		return `!${this.app.fileManager.generateMarkdownLink(file, notePath, undefined, m.alt || undefined)}`;
+	}
+
+	private async ensureFolder(path: string) {
+		let current = '';
+		for (const part of normalizePath(path).split('/')) {
+			current = current ? `${current}/${part}` : part;
+			const existing = this.app.vault.getAbstractFileByPath(current);
+			if (!existing) await this.app.vault.createFolder(current);
+			else if (!(existing instanceof TFolder)) throw new Error(`“${current}” is a file, so it can't be used as a folder.`);
+		}
+	}
+
+	async loadSettings() {
+		const raw = ((await this.loadData()) ?? {}) as Partial<Settings>;
+		this.settings = { ...DEFAULTS, ...raw, license: { ...EMPTY_LICENSE, ...(raw.license ?? {}) } };
+		this.keyStore = selectKeyStore(this.app);
+		this.settings.license.key = this.keyStore.load(this.settings.license.key);
+	}
+
+	async saveSettings() {
+		await this.saveData({ ...this.settings, license: { ...this.settings.license, key: this.keyStore.keyForDataJson(this.settings.license.key) } });
+	}
+}
+
+/** One settings row. The same rows feed getSettingDefinitions() (Obsidian 1.13+) and display() (older). */
+interface Row { name: string; desc?: string; visible?: () => boolean; build?: (st: Setting) => unknown }
+interface Section { heading?: string; rows: Row[] }
+
+class ImportwiseSettingTab extends PluginSettingTab {
+	private buyGate: BuyGate | null = null;
+	private consent: ConsentState | null = null;
+	private keyDraft = '';
+	constructor(app: App, private plugin: ImportwisePlugin) { super(app, plugin); }
+
+	hide(): void { this.buyGate = null; this.consent = null; }
+
+	private refresh(): void {
+		if (requireApiVersion('1.13.0')) this.update();
+		else this.renderLegacy();
+	}
+
+	private proRows(): Row[] {
+		const lic = this.plugin.license;
+		const pro = lic.isPro();
+		const s = this.plugin.settings;
+		const save = () => this.plugin.saveSettings();
+		const rows: Row[] = [];
+		const status = pro ? `Pro is active. Works offline for ${lic.graceDaysLeft()} more day${lic.graceDaysLeft() === 1 ? '' : 's'}.`
+			: lic.state.status === 'invalid' ? 'Pro is locked: this key isn\'t active.' : 'You\'re on the free version. Importing one document at a time is free.';
+		rows.push({ name: 'Status', desc: lic.state.message ? `${status} ${lic.state.message}` : status,
+			// No region request at all while checkout is not ready.
+			build: () => {
+				if (!CHECKOUT_READY || pro) return;
+				const gate = this.buyGate ?? (this.buyGate = new BuyGate(obsidianHttpGetJson));
+				void gate.ensure(() => this.refresh());
+			} });
+		rows.push(
+			{ name: 'Keep comments', desc: 'Word comments become CriticMarkup comments next to the text they belong to.', visible: () => pro,
+				build: (st) => st.addToggle((t) => t.setValue(s.keepComments).onChange(async (v) => { s.keepComments = v; await save(); })) },
+			{ name: 'Keep tracked changes', desc: 'Insertions and deletions become CriticMarkup suggestions. Off: the current text is imported.', visible: () => pro,
+				build: (st) => st.addToggle((t) => t.setValue(s.keepRevisions).onChange(async (v) => { s.keepRevisions = v; await save(); })) },
+			{ name: 'Equations as LaTeX', desc: 'Word equations become $…$ and $$…$$ math. Off: plain text.', visible: () => pro,
+				build: (st) => st.addToggle((t) => t.setValue(s.equationsAsLatex).onChange(async (v) => { s.equationsAsLatex = v; await save(); })) },
+		);
+
+		const gateState = () => this.buyGate?.current ?? 'unknown';
+		const buyRows: Row[] = [
+			{ name: 'Importwise Pro', desc: 'Adds batch import, comments, tracked changes and equations as LaTeX. US$12 once. Not on sale yet.', visible: () => !pro && !CHECKOUT_READY },
+			{ name: 'Checking region…', visible: () => CHECKOUT_READY && !pro && gateState() === 'unknown' },
+			{ name: 'Importwise Pro', desc: 'Couldn\'t check your region. Reopen settings later to try again.', visible: () => CHECKOUT_READY && !pro && gateState() === 'error' },
+			{ name: 'Get Importwise Pro', desc: 'Batch import, comments, tracked changes and LaTeX equations. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan.',
+				visible: () => CHECKOUT_READY && !pro && gateState() === 'show',
+				build: (st) => {
+					st.infoEl.querySelectorAll('.iw-consent-block').forEach((e) => e.remove());
+					const consent = this.consent = new ConsentState();
+					const { block } = buildConsentBlock(st.infoEl, consent, () => openCheckoutIfConsented(consent, CHECKOUT_URL, (u) => {
+						if (!CHECKOUT_READY) { new Notice('Importwise Pro is not on sale yet.'); return; }
+						window.open(u);
+					}), (u) => { window.open(u); });
+					return () => block.remove();
+				} },
+		];
+		const keyFirst = !!lic.state.key;
+		if (!keyFirst) rows.push(...buyRows);
+		rows.push({ name: 'This device', visible: () => !!lic.state.key, desc: `Device code ${this.plugin.deviceCode}. In the Polar customer portal this device is listed as "${this.plugin.deviceLabel}".` });
+		this.keyDraft = lic.state.key;
+		rows.push({ name: 'License key',
+			desc: (this.plugin.keyStore.kind === 'keychain' ? 'Kept in Obsidian Keychain, not in your vault. '
+				: 'Your Obsidian version has no Keychain, so the key is kept in plain text in this plugin\'s data.json. Update Obsidian to 1.11.4 or later to keep it in Keychain. ')
+				+ 'Sent only to Polar (api.polar.sh) when you press Activate, then at most once a day.',
+			build: (st) => st
+				.addText((t) => { t.inputEl.type = 'password'; t.setPlaceholder('License key').setValue(this.keyDraft).onChange((v) => { this.keyDraft = v.trim(); }); })
+				.addButton((b) => b.setButtonText('Activate').setCta().onClick(async () => {
+					if (!this.keyDraft) { new Notice('Paste your license key first.'); return; }
+					b.setDisabled(true);
+					await lic.activate(this.keyDraft, this.plugin.deviceLabel);
+					this.refresh();
+				}))
+				.addButton((b) => b.setButtonText('Remove').onClick(async () => { await lic.clear(); this.refresh(); })) });
+		if (keyFirst) rows.push(...buyRows);
+		return rows;
+	}
+
+	private sections(): Section[] {
+		const s = this.plugin.settings;
+		const save = () => this.plugin.saveSettings();
+		const general: Row[] = [
+			{ name: 'Import a Word document', desc: 'Choose a .docx file on this device or one already in your vault.',
+				build: (st) => st.addButton((b) => b.setButtonText('Import…').onClick(() => this.plugin.openPicker())) },
+			{ name: 'Folder for new notes', desc: 'Leave empty to use the vault root. Images are saved where your attachment setting says.',
+				build: (st) => st.addText((t) => t.setPlaceholder('Vault root').setValue(s.folder).onChange(async (v) => { s.folder = v.trim(); await save(); })) },
+			{ name: 'Add document properties', desc: 'Title, author and dates from Word, plus the source file name, as note properties.',
+				build: (st) => st.addToggle((t) => t.setValue(s.addProperties).onChange(async (v) => { s.addProperties = v; await save(); })) },
+			{ name: 'Title style becomes a heading', desc: 'Text in Word\'s Title style becomes a level 1 heading. Off: bold text.',
+				build: (st) => st.addToggle((t) => t.setValue(s.titleAsHeading).onChange(async (v) => { s.titleAsHeading = v; await save(); })) },
+			{ name: 'Keep underline', desc: 'Underlined text is wrapped in <u>…</u>, which Obsidian shows as underline.',
+				build: (st) => st.addToggle((t) => t.setValue(s.underline).onChange(async (v) => { s.underline = v; await save(); })) },
+			{ name: 'Open the note after import',
+				build: (st) => st.addToggle((t) => t.setValue(s.openAfter).onChange(async (v) => { s.openAfter = v; await save(); })) },
+		];
+		const more: Row[] = MORE_PLUGINS.map((p) => ({
+			name: p.name, desc: p.desc,
+			build: (st: Setting) => st.addButton((b) => b.setButtonText('View').onClick(() => { window.open(`obsidian://show-plugin?id=${p.id}`); })),
+		}));
+		return [{ rows: general }, { heading: 'Pro', rows: this.proRows() }, { heading: 'More from Smallbench Labs', rows: more }];
+	}
+
+	private static fill(st: Setting, r: Row): void | (() => void) {
+		st.setName(r.name);
+		if (r.desc) st.setDesc(r.desc);
+		const cleanup = r.build?.(st);
+		return typeof cleanup === 'function' ? cleanup as () => void : undefined;
+	}
+
+	/** Obsidian 1.13+: declarative settings, also indexed by the settings search. */
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		return this.sections().map((sec): SettingDefinitionGroup => ({
+			type: 'group',
+			heading: sec.heading,
+			items: sec.rows.map((r) => ({ name: r.name, desc: r.desc, visible: r.visible, render: (st: Setting) => ImportwiseSettingTab.fill(st, r) })),
+		}));
+	}
+
+	/** Obsidian 1.5.7–1.12 only. 1.13+ renders getSettingDefinitions() and never calls this. */
+	display(): void { this.renderLegacy(); }
+
+	private renderLegacy(): void {
+		const { containerEl: el } = this;
+		el.empty();
+		el.addClass('importwise-settings');
+		for (const sec of this.sections()) {
+			if (sec.heading) new Setting(el).setName(sec.heading).setHeading();
+			for (const r of sec.rows) if (!r.visible || r.visible()) ImportwiseSettingTab.fill(new Setting(el), r);
+		}
+	}
+}

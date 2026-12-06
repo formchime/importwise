@@ -1,0 +1,93 @@
+# Importwise
+
+Import Word documents (.docx) into Obsidian as clean Markdown notes. Works on desktop and mobile, with no Pandoc, no account and no upload: the file is converted on your device.
+
+**Optional payments.** Importing one document at a time is free, with no time limit. An optional one-time Pro upgrade adds batch import and keeps comments, tracked changes and equations. See [Pro](#pro) below.
+
+## What gets imported
+
+| Word | In your note |
+| --- | --- |
+| Headings (Heading 1–6, Title, outline levels) | `#` headings |
+| Bold, italic, strikethrough, highlight, underline, superscript, subscript | `**bold**`, `*italic*`, `~~strike~~`, `==highlight==`, `<u>`, `<sup>`, `<sub>` |
+| Bulleted and numbered lists, nested, with their start numbers | Markdown lists |
+| Checkbox paragraphs (☐ ☒) | Tasks (`- [ ]`, `- [x]`) |
+| Tables, including merged cells | Markdown tables |
+| Pictures | Saved as attachments (your attachment folder setting), linked with your link format |
+| Footnotes and endnotes | `[^1]` footnotes |
+| Web links and links to headings in the document | Markdown links and `[[#Heading]]` links |
+| Quote styles, text boxes | `>` quotes |
+| Code styles or monospace paragraphs | Fenced code blocks |
+| Title, author and dates (File → Properties) | Note properties (can be turned off) |
+
+Markdown characters in your text, such as `*`, `_`, `#`, `[`, `$` and `|`, are escaped, so text never turns into formatting, tags or links by accident.
+
+Not imported: charts and SmartArt (the import tells you how many were left out), the table of contents (Obsidian's Outline view lists the headings), page layout (headers, footers, columns, page breaks) and fonts or colours. Old `.doc` files and password-protected documents can't be read; save them as `.docx` in Word or LibreOffice first.
+
+## How to use it
+
+1. Run **Importwise: Import a Word document** from the command palette, or click the ribbon icon.
+2. Choose a `.docx` file on this device, or one that is already in your vault. You can also right-click a `.docx` file in the file explorer and choose **Import as note**.
+3. Check the preview: word count, what was found, and anything that could not be imported. Change the note name or folder if you like.
+4. Press **Import**.
+
+Importwise never overwrites a note. If the name is taken, it adds a number (`Report 1`). A file picked from your device is read once and is not copied into your vault.
+
+## Pro
+
+Importwise Pro is a one-time purchase (planned at US$12, plus tax where it applies) and is **not on sale yet**. When it opens, it will add:
+
+- **Batch import**: pick several `.docx` files, or right-click a folder and choose **Import all Word documents here**.
+- **Comments** as CriticMarkup comments next to the text they belong to: `{>>Author: comment<<}`.
+- **Tracked changes** as CriticMarkup suggestions: `{++inserted++}` and `{--deleted--}`. Without Pro, tracked changes are imported as accepted (the current text).
+- **Equations as LaTeX** (`$…$` and `$$…$$`). Without Pro, equations are imported as plain text.
+
+Each Pro feature can be switched off in settings. The free features will stay free.
+
+## Network use
+
+- Importing never uses the network. Documents are converted on your device and are never uploaded. A file picked with **Choose a .docx file on this device…** is read once in memory and is not copied into the vault.
+- Pro license (only after you enter a key and press **Activate**): the key, the FormChime Polar organization ID, an activation ID and a device label such as `Obsidian – macOS – a1b2` are sent to Polar (`api.polar.sh`) to activate and validate the key, then at most once a day. **Remove** sends the key and activation ID to Polar to free the device slot. A key is accepted only if Polar reports the Importwise Pro license benefit (`benefit_id` check), so keys for other FormChime products do not unlock Pro. Pro keeps working offline for 7 days after the last successful check.
+- Once Pro is on sale, opening the settings tab without an active key calls `https://formchime.com/api/region` to decide whether to show Buy Pro (it is not sold in Japan). The server sees only your IP address and stores nothing. In this version Pro is not on sale, so this request is never made.
+- No telemetry, analytics or ads. Document contents, note contents, file names and vault names are never sent anywhere.
+- The license key is kept in Obsidian Keychain (Obsidian 1.11.4+), otherwise in this plugin's `data.json`.
+
+## Accounts
+
+No account is needed. Buying Pro will happen on Polar's checkout page, which asks for an email address for the receipt and license key.
+
+## More from Smallbench Labs
+
+The settings tab has a **More from Smallbench Labs** section with plain links to our other plugins (Docxwise, Passagewise and Streakwise). It is static text inside the plugin's own settings: nothing is loaded from the internet and nothing is tracked.
+
+## Privacy
+
+- License key: kept in Obsidian's Keychain (Obsidian 1.11.4 or later), otherwise in this plugin's `data.json`.
+- Settings: kept in this plugin's `data.json` in your vault's `.obsidian` folder.
+- Imported notes and images are ordinary files in your vault.
+
+## Known limits
+
+- Tested with documents written by python-docx, LibreOffice and Docxwise (see `test/fixtures`). Files saved by Microsoft Word and Google Docs use the same format, but have not been part of the automated tests yet.
+- Mobile support relies only on APIs available on mobile; it has not been checked on a real phone yet.
+- Very large documents (hundreds of pages with many images) can take a while on a phone.
+
+## Support
+
+Email support@formchime.com or open an issue on GitHub.
+
+## Development
+
+```sh
+npm install
+npm run build   # type check + bundle main.js
+npm run lint
+npm test        # converts the fixtures in test/fixtures and checks the Markdown
+npm run fixtures  # rebuilds the python-docx and LibreOffice fixtures (needs python-docx and soffice)
+```
+
+The `docxwise-*.docx` fixtures are files written by Docxwise's own test suite.
+
+## License
+
+MIT. Copyright (c) 2026 Smallbench Labs. See [LICENSE](LICENSE).

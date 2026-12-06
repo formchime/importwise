@@ -1,0 +1,291 @@
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, extname } from 'node:path';
+import { DOMParser } from '@xmldom/xmldom';
+import { importDocx, proOptions } from '../src/core/importDocx';
+import { DocxOpenError, sniff } from '../src/core/zip';
+import { escapeText } from '../src/core/inline';
+import { ommlToLatex, ommlPlainText } from '../src/core/math';
+import { formatUrl, IMG_RE } from '../src/core/convert';
+import { baseName, buildNote, frontmatter, resolveMedia, safeName, summarize, uniquePath } from '../src/core/note';
+import { XmlParser } from '../src/core/xml';
+import { CHECKOUT_READY, CHECKOUT_URL, checkRegion } from '../src/license/checkout';
+import { DEFAULT_LICENSE_CONFIG, LicenseManager } from '../src/license/licenseManager';
+import { EMPTY_LICENSE, HttpPost } from '../src/license/types';
+
+const root = process.cwd();
+const fixtures = join(root, 'test/fixtures');
+const bytes = (name: string) => new Uint8Array(readFileSync(join(fixtures, name)));
+const xml: XmlParser = { parse: (s) => new DOMParser().parseFromString(s, 'application/xml') as unknown as Document };
+const FREE = { keepComments: false, keepRevisions: false, equationsAsLatex: false };
+const PRO = { keepComments: true, keepRevisions: true, equationsAsLatex: true };
+const load = (name: string, pro = false) => importDocx(bytes(name), xml, pro ? PRO : FREE);
+
+let passed = 0;
+const failures: string[] = [];
+const jobs: Promise<void>[] = [];
+function test(name: string, fn: () => void | Promise<void>) {
+	jobs.push(Promise.resolve().then(fn).then(() => { passed++; if (process.env.VERBOSE) console.log(`ok - ${name}`); },
+		(err) => { failures.push(`${name}: ${err instanceof Error ? err.message : String(err)}`); }));
+}
+function assert(cond: unknown, message = 'assertion failed'): asserts cond { if (!cond) throw new Error(message); }
+function eq<T>(actual: T, expected: T, message?: string) {
+	if (actual !== expected) throw new Error(`${message ? `${message}: ` : ''}expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+}
+function has(body: string, part: string) { assert(body.includes(part), `missing ${JSON.stringify(part)} in:\n${body}`); }
+function lacks(body: string, part: string) { assert(!body.includes(part), `unexpected ${JSON.stringify(part)} in:\n${body}`); }
+function throwsOpen(fn: () => unknown, re: RegExp) {
+	try { fn(); } catch (e) { assert(e instanceof DocxOpenError, `not a DocxOpenError: ${String(e)}`); assert(re.test(e.message), e.message); return; }
+	throw new Error('did not throw');
+}
+
+// ---------- python-docx fixture ----------
+
+test('python-docx: headings, inline formatting and Markdown escaping', () => {
+	const { result } = load('python-docx-basic.docx');
+	const b = result.body;
+	assert(b.startsWith('# Quarterly Report\n\n# Summary\n\n'), b.slice(0, 80));
+	has(b, 'Plain text with **bold**, *italic* and ***both***.');
+	has(b, 'Special chars: \\*star\\* \\_under\\_ \\#tag \\[x\\] \\$5 a\\|b.');
+	has(b, '\n## Details\n');
+	eq(result.stats.headings, 4);
+	eq(result.title, 'Quarterly Report');
+});
+
+test('python-docx: bullet, nested and numbered lists from built-in list styles', () => {
+	const b = load('python-docx-basic.docx').result.body;
+	has(b, '- First bullet\n- Second bullet\n\t- Nested bullet\n\n1. Step one\n2. Step two');
+});
+
+test('python-docx: quote, table, link, image placeholder and code block', () => {
+	const { result } = load('python-docx-basic.docx');
+	const b = result.body;
+	has(b, '> Intro quote line');
+	has(b, '| Name | Value |\n| --- | --- |\n| Alpha | 1 |\n| Beta | 2 |');
+	has(b, 'See [the docs](https://example.com/docs) for more.');
+	eq(result.media.length, 1);
+	eq(result.media[0]!.ext, 'png');
+	has(b, `\uFDD0IMG${result.media[0]!.id}\uFDD0`);
+	has(b, '```\ndef hello():\n    return 1\n```');
+});
+
+test('python-docx free: tracked changes accepted, comments left out, equation as plain text', () => {
+	const { result } = load('python-docx-basic.docx');
+	const b = result.body;
+	has(b, 'Price was 12 dollars per seat.');
+	lacks(b, '10 dollars');
+	has(b, 'Needs review: this sentence\n');
+	lacks(b, 'Check the number');
+	has(b, 'A=πr^2');
+	eq(result.stats.revisions, 2);
+	eq(result.stats.comments, 1);
+	eq(result.stats.equations, 1);
+});
+
+test('python-docx Pro: CriticMarkup for changes and comments, LaTeX for the equation', () => {
+	const b = load('python-docx-basic.docx', true).result.body;
+	has(b, 'Price was {--10 dollars--}{++12 dollars++} per seat.');
+	has(b, 'this sentence{>>Reviewer: Check the number<<}');
+	has(b, 'Area: $A=\\pi r^2$');
+});
+
+test('python-docx: document properties become frontmatter', () => {
+	const doc = load('python-docx-basic.docx');
+	const note = buildNote(doc.result, doc.core, { addProperties: true, sourceName: 'Report.docx' }, () => '![[image-1.png]]');
+	assert(note.startsWith('---\ntitle: "Quarterly Report"\nauthor: "Test Author"\n'), note.slice(0, 120));
+	has(note, 'source: "Report.docx"\n---\n\n# Quarterly Report');
+	has(note, '![[image-1.png]]');
+	lacks(note, '\uFDD0');
+	const bare = buildNote(doc.result, doc.core, { addProperties: false, sourceName: 'x.docx' }, () => '');
+	assert(bare.startsWith('# Quarterly Report'), 'no frontmatter when turned off');
+});
+
+// ---------- LibreOffice fixture ----------
+
+test('LibreOffice: headings, nested numbered list, separate bullet list, table and link', () => {
+	const { result } = load('libreoffice-notes.docx');
+	const b = result.body;
+	has(b, '# Meeting notes\n\nAgenda for **Monday** and *Tuesday*.\n\n## Decisions');
+	has(b, '1. Ship v1\n2. Hire\n\t1. Designer\n\n- Coffee\n- Tea');
+	has(b, '| Owner | Task |\n| --- | --- |\n| Ann | Budget |');
+	has(b, 'Visit [FormChime](https://formchime.com/).');
+	eq(result.media.length, 0);
+});
+
+// ---------- Docxwise output ----------
+
+test('Docxwise round trip: research notes keep footnotes, nested lists, tasks and images', () => {
+	const { result } = load('docxwise-research-notes.docx', true);
+	const b = result.body;
+	assert(b.startsWith('# Decision Making Under Uncertainty'), b.slice(0, 60));
+	has(b, '**bold**, *italic*, ***both***, ~~struck~~, ==highlighted== and `inline code`');
+	has(b, '[link to the docs](https://help.obsidian.md)');
+	has(b, 'Kahneman[^1]');
+	eq(result.stats.footnotes, 5);
+	has(b, '\n[^5]: Tversky and Kahneman');
+	has(b, '1. Collect notes\n2. Clean them\n\t1. Remove duplicates\n\t2. Fix dates\n\t\t- keep ISO format\n\t\t- drop empty rows\n3. Analyse');
+	has(b, '- [ ] Write discussion\n- [x] Draft method');
+	has(b, '| $\\alpha$ | 0.88 | — | from Tversky and Kahneman[^5] |');
+	eq(result.media.map((m) => m.ext).join(','), 'png,jpg');
+	has(b, '$$\n\\pi(p)=\\frac{p^{\\gamma}}');
+	has(b, '$E[X]=\\sum_{i=1}^n p_ix_i$');
+	has(b, '```\ndef expected_value(ps, xs):');
+});
+
+test('Docxwise round trip: edge cases (CJK, dollar signs, list start, nested table)', () => {
+	const { result } = load('docxwise-edge-cases.docx', true);
+	const b = result.body;
+	has(b, '中文段落：這是一段繁體中文，含有**粗體**與 $x^2$ 公式');
+	has(b, 'a price like \\$5 and \\$10 stays text.');
+	has(b, '4. starts at four\n5. five');
+	has(b, 'Footnote inline[^1] works.');
+	has(b, '[^1]: An inline footnote with *italic*.');
+	eq(result.stats.nestedTables, 1);
+	has(b, '\\begin{aligned}');
+});
+
+// ---------- files that are not .docx ----------
+
+test('Clear errors for files that are not .docx documents', () => {
+	throwsOpen(() => load('not-a-docx.docx'), /not a \.docx/);
+	throwsOpen(() => load('old-word.doc'), /old \.doc file or a password-protected/);
+	throwsOpen(() => importDocx(new Uint8Array(0), xml, FREE), /empty/);
+	const good = bytes('python-docx-basic.docx');
+	throwsOpen(() => importDocx(good.slice(0, 2000), xml, FREE), /damaged|no Word document/);
+	eq(sniff(good), 'zip');
+});
+
+// ---------- pure helpers ----------
+
+test('Markdown escaping keeps Obsidian syntax inert', () => {
+	eq(escapeText('a*b_c'), 'a\\*b\\_c');
+	eq(escapeText('#tag and # space'), '\\#tag and # space');
+	eq(escapeText('==mark== ~~del~~ %%c%%'), '\\=\\=mark\\=\\= \\~\\~del\\~\\~ \\%\\%c\\%\\%');
+	eq(escapeText('[[link]] $x$'), '\\[\\[link\\]\\] \\$x\\$');
+	eq(escapeText('x\uFDD0y'), 'xy');
+});
+
+test('Equations: OMML to LaTeX and plain text', () => {
+	const M = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"';
+	const el = (s: string) => xml.parse(`<m:oMath ${M}>${s}</m:oMath>`).documentElement;
+	const frac = el('<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b+1</m:t></m:r></m:den></m:f>');
+	eq(ommlToLatex(frac), '\\frac{a}{b+1}');
+	eq(ommlPlainText(frac), 'a/(b+1)');
+	const root = el('<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad>');
+	eq(ommlToLatex(root), '\\sqrt{x}');
+	eq(ommlToLatex(el('<m:r><m:t>α≤β</m:t></m:r>')), '\\alpha\\le\\beta');
+});
+
+test('File names: unsafe characters removed, existing notes never overwritten', () => {
+	eq(safeName('Q3: Plan / Draft*?'), 'Q3 Plan Draft');
+	eq(safeName('...'), 'Imported document');
+	eq(safeName('a\u0007b'), 'ab');
+	eq(baseName('Report.DOCX'), 'Report');
+	const taken = new Set(['Docs/Report.md', 'Docs/Report 1.md']);
+	eq(uniquePath('Docs', 'Report', (p) => taken.has(p)), 'Docs/Report 2.md');
+	eq(uniquePath('', 'New', () => false), 'New.md');
+	eq(formatUrl('https://example.com/a b'), '<https://example.com/a b>');
+	eq(formatUrl('https://example.com/x'), 'https://example.com/x');
+});
+
+test('Frontmatter writes only the fields Word has, quoted', () => {
+	const fm = frontmatter({ title: 'A "quoted" title', author: '', created: '2026-12-01T10:00:00Z', modified: '', subject: '', keywords: '' }, 'f.docx');
+	eq(fm, '---\ntitle: "A \\"quoted\\" title"\ncreated: 2026-12-01\nsource: "f.docx"\n---\n\n');
+	eq(resolveMedia('x \uFDD0IMG3\uFDD0 y', (id) => `[${id}]`), 'x [3] y');
+	IMG_RE.lastIndex = 0;
+});
+
+test('Import summary: free mode says what Pro would keep; Pro mode says what was kept', () => {
+	const { result } = load('python-docx-basic.docx');
+	const free = summarize(result, proOptions(false, { comments: true, revisions: true, equations: true }));
+	assert(free.warnings.some((w) => /1 comment left out\. Importwise Pro/.test(w)), free.warnings.join('\n'));
+	assert(free.warnings.some((w) => /2 tracked changes imported as accepted/.test(w)), free.warnings.join('\n'));
+	assert(free.warnings.some((w) => /1 equation imported as plain text/.test(w)), free.warnings.join('\n'));
+	const pro = summarize(load('python-docx-basic.docx', true).result, proOptions(true, { comments: true, revisions: true, equations: true }));
+	assert(pro.warnings.some((w) => /kept as CriticMarkup comments/.test(w)), pro.warnings.join('\n'));
+	assert(!pro.warnings.some((w) => /Importwise Pro/.test(w)), 'no upsell when Pro is active');
+	assert(free.lines.includes('1 image') && free.lines.includes('1 table'), free.lines.join(', '));
+	const off = proOptions(true, { comments: false, revisions: true, equations: false });
+	eq(JSON.stringify(off), JSON.stringify({ comments: false, revisions: true, equations: false }));
+});
+
+// ---------- release policy checks ----------
+
+const srcFiles: string[] = [];
+const walk = (p: string) => { for (const n of readdirSync(p)) { const f = join(p, n); if (statSync(f).isDirectory()) walk(f); else if (extname(f) === '.ts') srcFiles.push(f); } };
+walk(join(root, 'src'));
+
+test('Mobile-safe: no Node or Electron APIs in src/', () => {
+	const banned = [/\brequire\s*\(/, /\bfrom\s+['"]node:/, /\bfrom\s+['"](?:fs|path|os|electron|child_process)['"]/, /\bprocess\./, /\bBuffer\./, /\b__dirname\b/];
+	for (const f of srcFiles) { const s = readFileSync(f, 'utf8'); for (const re of banned) assert(!re.test(s), `${f} matches ${re}`); }
+});
+
+test('Network: only Polar (license) and the formchime.com region check; no telemetry', () => {
+	for (const f of srcFiles) {
+		const s = readFileSync(f, 'utf8');
+		assert(!/\bfetch\(|XMLHttpRequest|navigator\.sendBeacon|WebSocket/.test(s), `${f} uses a raw network API`);
+		if (/requestUrl\(/.test(s)) assert(/src\/(main|license\/obsidianHttp)\.ts$/.test(f), `${f} calls requestUrl`);
+		for (const m of s.matchAll(/https:\/\/([a-z0-9.-]+)/g)) {
+			assert(['api.polar.sh', 'sandbox-api.polar.sh', 'polar.sh', 'formchime.com', 'example.com', 'help.obsidian.md'].includes(m[1]!), `${f} mentions ${m[1]}`);
+		}
+	}
+	const main = readFileSync(join(root, 'src/main.ts'), 'utf8');
+	eq((main.match(/requestUrl\(/g) ?? []).length, 1, 'one requestUrl call (license POST)');
+});
+
+test('Manifest, versions and package agree; listing rules', () => {
+	const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8')) as Record<string, unknown>;
+	const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version: string };
+	const versions = JSON.parse(readFileSync(join(root, 'versions.json'), 'utf8')) as Record<string, string>;
+	eq(manifest.id, 'importwise');
+	assert(!/obsidian/i.test(String(manifest.id)), 'id has no "obsidian"');
+	const desc = String(manifest.description);
+	assert(desc.length <= 250 && desc.endsWith('.'), `description ${desc.length} chars`);
+	eq(manifest.version, pkg.version);
+	eq(versions[pkg.version], manifest.minAppVersion);
+	eq(manifest.isDesktopOnly, false);
+	eq(manifest.author, 'Smallbench Labs');
+	const main = readFileSync(join(root, 'src/main.ts'), 'utf8');
+	for (const m of main.matchAll(/id: '([a-z0-9-]+)'/g)) assert(!m[1]!.includes('importwise'), `command id ${m[1]} includes the plugin id`);
+});
+
+test('README discloses payments, accounts, network use and static cross-links', () => {
+	const r = readFileSync(join(root, 'README.md'), 'utf8');
+	for (const s of ['Optional payments', 'api.polar.sh', 'at most once a day', '/api/region', 'no telemetry', 'More from Smallbench Labs', 'support@formchime.com', 'MIT'])
+		assert(r.toLowerCase().includes(s.toLowerCase()), `README is missing "${s}"`);
+	assert(!/gmail\.com/i.test(r), 'no private email');
+	const lic = readFileSync(join(root, 'LICENSE'), 'utf8');
+	has(lic, 'Copyright (c) 2026 Smallbench Labs');
+});
+
+test('License: not on sale yet, so Pro stays locked and nothing is sent', async () => {
+	eq(CHECKOUT_READY, false);
+	eq(CHECKOUT_URL, 'https://formchime.com/api/checkout?product=importwise-pro');
+	let calls = 0;
+	const lm = new LicenseManager({ ...EMPTY_LICENSE }, DEFAULT_LICENSE_CONFIG, async () => { calls++; return { status: 200, json: {} }; }, () => Date.now(), async () => {});
+	assert(!lm.isConfigured());
+	const state = await lm.activate('KEY', 'x');
+	eq(calls, 0, 'no network call');
+	assert(!lm.isPro());
+	has(state.message ?? '', 'Importwise Pro is not on sale yet');
+});
+
+test('License: with real IDs, only the Importwise benefit unlocks Pro', async () => {
+	const cfg = { ...DEFAULT_LICENSE_CONFIG, productId: '11111111-1111-1111-1111-111111111111', benefitId: '22222222-2222-2222-2222-222222222222' };
+	const polar = (benefit: string): HttpPost => async (url) => url.endsWith('/activate')
+		? { status: 200, json: { id: 'act-1' } }
+		: { status: 200, json: { status: 'granted', organization_id: cfg.organizationId, benefit_id: benefit, expires_at: null } };
+	const wrong = new LicenseManager({ ...EMPTY_LICENSE }, cfg, polar('33333333-3333-3333-3333-333333333333'), () => Date.now(), async () => {}, () => 0);
+	await wrong.activate('KEY', 'x');
+	assert(!wrong.isPro(), 'other product key must not unlock');
+	const right = new LicenseManager({ ...EMPTY_LICENSE }, cfg, polar(cfg.benefitId), () => Date.now(), async () => {}, () => 0);
+	await right.activate('KEY', 'x');
+	assert(right.isPro(), 'matching benefit unlocks');
+	eq(await checkRegion(async () => ({ status: 200, json: { blocked: true } }), 10, () => new Promise(() => {})), 'blocked');
+	eq(await checkRegion(async () => ({ status: 500, json: null }), 10, () => new Promise(() => {})), 'error');
+});
+
+void Promise.all(jobs).then(() => {
+	for (const f of failures) console.error(`not ok - ${f}`);
+	console.log(`${passed} passed, ${failures.length} failed`);
+	process.exit(failures.length ? 1 : 0);
+});

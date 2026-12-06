@@ -1,0 +1,10 @@
+{
+	"id": "importwise",
+	"name": "Importwise",
+	"version": "0.1.0",
+	"minAppVersion": "1.5.7",
+	"description": "Import Word .docx files as clean Markdown notes with headings, lists, tables, images, footnotes and links. Nothing is overwritten. Works on desktop and mobile. Optional Pro upgrade.",
+	"author": "Smallbench Labs",
+	"authorUrl": "https://github.com/formchime",
+	"isDesktopOnly": false
+}
