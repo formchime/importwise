@@ -5,12 +5,11 @@ const DAY = 24 * 60 * 60 * 1000;
 export const DEFAULT_LICENSE_CONFIG: LicenseConfig = {
 	// FormChime Polar organization (shared with Streakwise, Docxwise and Passagewise; public, safe to ship).
 	organizationId: '189678f8-c892-4af0-8586-0bf2a6873e02',
-	// Importwise Pro is not created in Polar yet. Until productId and benefitId are real UUIDs,
-	// isConfigured() is false: Pro never unlocks and Activate never calls the network.
+	// Importwise Pro (one-time US$12), created in Polar 2026-12-06.
 	// The benefit_id check means keys of other FormChime products can never unlock Importwise Pro.
-	productId: '',
-	benefitId: '',
-	useActivations: true, // planned: 5 activations per key, keys never expire (same as Passagewise)
+	productId: 'f4085f7e-dc89-4981-8e96-9ed37d55d5ef',
+	benefitId: '3666066b-cdd2-464e-91ff-d4c03f98a91b',
+	useActivations: true, // 5 activations per key, keys never expire (same as Passagewise)
 	portalUrl: 'https://polar.sh/formchime/portal',
 	apiBase: 'https://api.polar.sh',
 	gracePeriodMs: 604_800_000, // 7 days

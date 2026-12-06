@@ -103,7 +103,7 @@ class PreviewModal extends Modal {
 	private addProperties: boolean;
 	private importing = false;
 
-	constructor(private plugin: ImportwisePlugin, private source: Source, private doc: ImportedDoc, private pro: ProFeatures) {
+	constructor(private plugin: ImportwisePlugin, private source: Source, private imported: ImportedDoc, private pro: ProFeatures) {
 		super(plugin.app);
 		this.noteName = safeName(baseName(source.name));
 		this.folder = plugin.settings.folder;
@@ -114,7 +114,7 @@ class PreviewModal extends Modal {
 		const { contentEl } = this;
 		this.setTitle(`Import “${this.source.name}”`);
 		contentEl.addClass('importwise-preview');
-		const sum = summarize(this.doc.result, this.pro);
+		const sum = summarize(this.imported.result, this.pro);
 		contentEl.createEl('p', { cls: 'importwise-stats', text: sum.lines.join(' · ') });
 		if (sum.warnings.length) {
 			const ul = contentEl.createEl('ul', { cls: 'importwise-warnings' });
@@ -127,7 +127,7 @@ class PreviewModal extends Modal {
 			.addToggle((t) => t.setValue(this.addProperties).onChange((v) => { this.addProperties = v; }));
 		const preview = contentEl.createEl('details', { cls: 'importwise-preview-text' });
 		preview.createEl('summary', { text: 'Preview the Markdown' });
-		const text = resolveMedia(this.doc.result.body, (id) => `![image ${id}]`);
+		const text = resolveMedia(this.imported.result.body, (id) => `![image ${id}]`);
 		preview.createEl('pre', { text: text.length > 4000 ? `${text.slice(0, 4000)}\n…` : text });
 		new Setting(contentEl)
 			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()))
@@ -136,7 +136,7 @@ class PreviewModal extends Modal {
 				this.importing = true;
 				b.setDisabled(true);
 				try {
-					const file = await this.plugin.writeNote(this.source, this.doc, { name: this.noteName, folder: this.folder, addProperties: this.addProperties });
+					const file = await this.plugin.writeNote(this.source, this.imported, { name: this.noteName, folder: this.folder, addProperties: this.addProperties });
 					this.close();
 					new Notice(`Imported “${this.source.name}” as ${file.basename}.`);
 					if (this.plugin.settings.openAfter) await this.app.workspace.getLeaf(false).openFile(file);

@@ -43,7 +43,8 @@ export class Plugin {
 }
 export const notices: string[] = [];
 export class Notice { constructor(m: string) { notices.push(m); } setMessage(m: string) { notices.push(m); return this; } hide() {} }
-export class Modal { contentEl = {}; constructor(public app: App) {} open() {} close() {} }
+/* Obsidian's Modal has read-only `doc` and `scope`-style members; a subclass field with the same name throws in the real app (found in 0.1.0 QA). */
+export class Modal { contentEl = {}; get doc() { return {}; } constructor(public app: App) {} open() {} close() {} setTitle(_t: string) { return this; } }
 export class FuzzySuggestModal<T> extends Modal { setPlaceholder() {} setInstructions() {} renderSuggestion(_m: T, _e: unknown) {} }
 export class PluginSettingTab { containerEl = {}; constructor(public app: App, public plugin: unknown) {} update() {} }
 export class Setting {}

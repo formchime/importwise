@@ -35,7 +35,7 @@ Importwise never overwrites a note. If the name is taken, it adds a number (`Rep
 
 ## Pro
 
-Importwise Pro is a one-time purchase (planned at US$12, plus tax where it applies) and is **not on sale yet**. When it opens, it will add:
+Importwise Pro is a one-time purchase of US$12 (plus tax where it applies), with no subscription. Details and the buy button are on the [Importwise page](https://formchime.com/importwise/#pro). It adds:
 
 - **Batch import**: pick several `.docx` files, or right-click a folder and choose **Import all Word documents here**.
 - **Comments** as CriticMarkup comments next to the text they belong to: `{>>Author: comment<<}`.
@@ -44,17 +44,19 @@ Importwise Pro is a one-time purchase (planned at US$12, plus tax where it appli
 
 Each Pro feature can be switched off in settings. The free features will stay free.
 
+Pro is not sold in Japan. After you buy, Polar emails you a license key; paste it into the plugin's settings and press **Activate**. One key works on up to 5 devices. The product page is at <https://formchime.com/importwise/>.
+
 ## Network use
 
 - Importing never uses the network. Documents are converted on your device and are never uploaded. A file picked with **Choose a .docx file on this device…** is read once in memory and is not copied into the vault.
 - Pro license (only after you enter a key and press **Activate**): the key, the FormChime Polar organization ID, an activation ID and a device label such as `Obsidian – macOS – a1b2` are sent to Polar (`api.polar.sh`) to activate and validate the key, then at most once a day. **Remove** sends the key and activation ID to Polar to free the device slot. A key is accepted only if Polar reports the Importwise Pro license benefit (`benefit_id` check), so keys for other FormChime products do not unlock Pro. Pro keeps working offline for 7 days after the last successful check.
-- Once Pro is on sale, opening the settings tab without an active key calls `https://formchime.com/api/region` to decide whether to show Buy Pro (it is not sold in Japan). The server sees only your IP address and stores nothing. In this version Pro is not on sale, so this request is never made.
+- Opening the settings tab without an active key calls `https://formchime.com/api/region` to decide whether to show Buy Pro (it is not sold in Japan). The server sees only your IP address and stores nothing. This request is never made once a Pro key is active.
 - No telemetry, analytics or ads. Document contents, note contents, file names and vault names are never sent anywhere.
 - The license key is kept in Obsidian Keychain (Obsidian 1.11.4+), otherwise in this plugin's `data.json`.
 
 ## Accounts
 
-No account is needed. Buying Pro will happen on Polar's checkout page, which asks for an email address for the receipt and license key.
+No account is needed to use the plugin. Buying Pro happens on Polar's checkout page (Polar is the merchant of record), which asks for an email address for the receipt and license key.
 
 ## More from Smallbench Labs
 

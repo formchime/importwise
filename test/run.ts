@@ -248,6 +248,12 @@ test('Manifest, versions and package agree; listing rules', () => {
 	for (const m of main.matchAll(/id: '([a-z0-9-]+)'/g)) assert(!m[1]!.includes('importwise'), `command id ${m[1]} includes the plugin id`);
 });
 
+test('README says "not on sale yet" exactly while checkout is closed', () => {
+	const r = readFileSync(join(root, 'README.md'), 'utf8');
+	eq(/not on sale yet/i.test(r), !CHECKOUT_READY, 'README sale status vs CHECKOUT_READY');
+	if (CHECKOUT_READY) { has(r, 'https://formchime.com/importwise/'); has(r, 'https://formchime.com/importwise/#pro'); }
+});
+
 test('README discloses payments, accounts, network use and static cross-links', () => {
 	const r = readFileSync(join(root, 'README.md'), 'utf8');
 	for (const s of ['Optional payments', 'api.polar.sh', 'at most once a day', '/api/region', 'no telemetry', 'More from Smallbench Labs', 'support@formchime.com', 'MIT'])
@@ -257,16 +263,27 @@ test('README discloses payments, accounts, network use and static cross-links', 
 	has(lic, 'Copyright (c) 2026 Smallbench Labs');
 });
 
-test('License: not on sale yet, so Pro stays locked and nothing is sent', async () => {
-	eq(CHECKOUT_READY, false);
+test('License: Pro is configured exactly when checkout is open; IDs are real and not another product\'s', async () => {
 	eq(CHECKOUT_URL, 'https://formchime.com/api/checkout?product=importwise-pro');
+	const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+	eq(DEFAULT_LICENSE_CONFIG.organizationId, '189678f8-c892-4af0-8586-0bf2a6873e02');
+	eq(DEFAULT_LICENSE_CONFIG.apiBase, 'https://api.polar.sh');
+	eq(DEFAULT_LICENSE_CONFIG.useActivations, true);
 	let calls = 0;
-	const lm = new LicenseManager({ ...EMPTY_LICENSE }, DEFAULT_LICENSE_CONFIG, async () => { calls++; return { status: 200, json: {} }; }, () => Date.now(), async () => {});
-	assert(!lm.isConfigured());
-	const state = await lm.activate('KEY', 'x');
-	eq(calls, 0, 'no network call');
-	assert(!lm.isPro());
-	has(state.message ?? '', 'Importwise Pro is not on sale yet');
+	const http: HttpPost = async () => { calls++; return { status: 200, json: {} }; };
+	const lm = new LicenseManager({ ...EMPTY_LICENSE }, DEFAULT_LICENSE_CONFIG, http, () => Date.now(), async () => {});
+	eq(lm.isConfigured(), CHECKOUT_READY, 'isConfigured() must equal CHECKOUT_READY');
+	if (!CHECKOUT_READY) {
+		const state = await lm.activate('KEY', 'x');
+		eq(calls, 0, 'no network call');
+		assert(!lm.isPro());
+		has(state.message ?? '', 'Importwise Pro is not on sale yet');
+		return;
+	}
+	assert(UUID.test(DEFAULT_LICENSE_CONFIG.productId), 'productId is a UUID');
+	assert(UUID.test(DEFAULT_LICENSE_CONFIG.benefitId), 'benefitId is a UUID');
+	for (const other of ['b91d76b3-34c4-443c-ad8a-c9e8264bee8a', '5ec5a70e-bb98-4923-b040-5c5679f9daa8', '3ee8f2d9-246f-4e6f-8c5e-e4336400503a'])
+		assert(DEFAULT_LICENSE_CONFIG.benefitId !== other, 'benefit must not be another FormChime plugin\'s');
 });
 
 test('License: with real IDs, only the Importwise benefit unlocks Pro', async () => {

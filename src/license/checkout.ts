@@ -3,11 +3,10 @@
  * Never link a Polar checkout page directly: the gate blocks Japan and
  * creates the Polar checkout server-side.
  */
-// Not on sale yet: the gate has no 'importwise-pro' entry. While CHECKOUT_READY is false the settings tab
-// never calls /api/region and never shows Buy Pro. When it opens, Buy Pro is shown only after /api/region
+// Open since 2026-12-06 (gate entry 'importwise-pro'). Buy Pro is shown in settings only after /api/region
 // allows the region (not sold in Japan, same as the other FormChime plugins).
 export const CHECKOUT_URL = 'https://formchime.com/api/checkout?product=importwise-pro';
-export const CHECKOUT_READY: boolean = false;
+export const CHECKOUT_READY: boolean = true;
 export const REGION_URL = 'https://formchime.com/api/region';
 
 export type HttpGetJson = (url: string) => Promise<{ status: number; json: unknown }>;

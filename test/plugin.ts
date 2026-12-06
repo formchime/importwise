@@ -29,6 +29,10 @@ void (async () => {
 	assert(/!\[\[Research-1\.png(\|[^\]]*)?\]\]/.test(note) && /!\[\[Research-2\.jpg/.test(note), `image links:\n${[...note.matchAll(/!\[\[[^\]]+\]\]/g)].join(', ')}`);
 	assert(!note.includes('\uFDD0'), 'no placeholders left');
 	assert(app.vault.getAbstractFileByPath('attachments/Research-1.png') && app.vault.getAbstractFileByPath('attachments/Research-1 1.png'), 'images unique across imports');
+	// The preview dialog is created without touching Obsidian's read-only Modal members.
+	const noticesBefore = notices.length;
+	await plugin.importOne(source);
+	assert(!notices.slice(noticesBefore).some((n) => /Could not import/.test(n)), `importOne failed: ${notices.slice(noticesBefore).join(' | ')}`);
 	// Batch import is Pro-only: free users get a notice, nothing is written.
 	const before = app.vault.files.size;
 	(plugin as unknown as { commands: Array<{ id: string; callback?: () => void }> }).commands.find((c) => c.id === 'import-docx-batch')!.callback!();
