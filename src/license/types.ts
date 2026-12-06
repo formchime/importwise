@@ -43,7 +43,7 @@ export const EMPTY_LICENSE: LicenseCache = {
 };
 
 export interface LicenseConfig {
-	/** Polar organization id (public, safe to ship). Placeholder until Roger creates the product. */
+	/** Polar organization id (public, safe to ship). Public identifier. */
 	organizationId: string;
 	/** Polar product id for Importwise Pro (informational; checkout goes through the gate). */
 	productId: string;
