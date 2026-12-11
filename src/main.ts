@@ -209,7 +209,7 @@ export default class ImportwisePlugin extends Plugin {
 	isPro(): boolean { return this.license.isPro(); }
 
 	private proNotice(what: string) {
-		const how = CHECKOUT_READY ? 'Add a license key in Settings → Importwise.' : 'Pro is not on sale yet.';
+		const how = CHECKOUT_READY ? 'To buy Pro (US$12 once) or enter your license key, open Settings → Importwise.' : 'Pro is not on sale yet.';
 		new Notice(`${what} is part of Importwise Pro. Importing one document at a time is free. ${how}`, 10000);
 	}
 
