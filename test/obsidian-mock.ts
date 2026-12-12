@@ -29,7 +29,21 @@ export class FileManager {
 	}
 	generateMarkdownLink(f: TFile, _src: string, _sub?: string, alias?: string) { return alias ? `[[${f.name}|${alias}]]` : `[[${f.name}]]`; }
 }
-export class App { vault = new Vault(); fileManager = new FileManager(this.vault); workspace = { on: () => ({}), onLayoutReady: () => {}, getActiveFile: () => null, getLeaf: () => ({ openFile: async () => {} }) }; }
+export class App {
+	vault = new Vault();
+	fileManager = new FileManager(this.vault);
+	fileMenu: ((menu: Menu, file: TAbstractFile) => void) | null = null;
+	setting: { open: () => void; openTabById: (id: string) => void } | null = null;
+	workspace = {
+		on: (name: string, cb: (menu: Menu, file: TAbstractFile) => void) => {
+			if (name === 'file-menu') this.fileMenu = cb;
+			return {};
+		},
+		onLayoutReady: () => {},
+		getActiveFile: () => null as TFile | null,
+		getLeaf: () => ({ openFile: async () => {} }),
+	};
+}
 export class Plugin {
 	commands: Array<{ id: string; name: string }> = [];
 	data: unknown = null;
@@ -42,14 +56,51 @@ export class Plugin {
 	async saveData(d: unknown) { this.data = d; }
 }
 export const notices: string[] = [];
-export class Notice { constructor(m: string) { notices.push(m); } setMessage(m: string) { notices.push(m); return this; } hide() {} }
+export const noticeButtons: Array<{ text: string; click: () => void }> = [];
+type FragChild = { text: string; click: () => void };
+export function createFragment() {
+	const children: FragChild[] = [];
+	const frag = {
+		textContent: '',
+		children,
+		appendText(t: string) { frag.textContent += t; },
+		createEl(_tag: string, o?: { text?: string }) {
+			const child: FragChild = { text: o?.text ?? '', click: () => {} };
+			children.push(child);
+			return { addEventListener(ev: string, fn: () => void) { if (ev === 'click') child.click = fn; } };
+		},
+	};
+	return frag;
+}
+export class Notice {
+	constructor(m: string | { textContent?: string; children?: FragChild[] }) {
+		if (typeof m === 'string') { notices.push(m); return; }
+		notices.push(m.textContent ?? '');
+		for (const c of m.children ?? []) if (c.text) noticeButtons.push({ text: c.text, click: () => c.click() });
+	}
+	setMessage(m: string) { notices.push(m); return this; }
+	hide() {}
+}
 /* Obsidian's Modal has read-only `doc` and `scope`-style members; a subclass field with the same name throws in the real app (found in 0.1.0 QA). */
 export class Modal { contentEl = {}; get doc() { return {}; } constructor(public app: App) {} open() {} close() {} setTitle(_t: string) { return this; } }
 export class FuzzySuggestModal<T> extends Modal { setPlaceholder() {} setInstructions() {} renderSuggestion(_m: T, _e: unknown) {} }
 export class PluginSettingTab { containerEl = {}; constructor(public app: App, public plugin: unknown) {} update() {} }
 export class Setting {}
 export class ButtonComponent {}
-export class Menu {}
+export class Menu {
+	items: Array<{ title: string; click: () => void }> = [];
+	addItem(cb: (item: { setTitle: (t: string) => unknown; setIcon: (i: string) => unknown; onClick: (fn: () => void) => unknown }) => void) {
+		const item = {
+			title: '',
+			click: () => {},
+			setTitle(t: string) { this.title = t; return this; },
+			setIcon() { return this; },
+			onClick(fn: () => void) { this.click = fn; return this; },
+		};
+		cb(item);
+		this.items.push(item);
+	}
+}
 export const Platform = { isMobile: false, isDesktop: true, isMacOS: false, isWin: false, isLinux: true, isIosApp: false, isAndroidApp: false };
 export function normalizePath(p: string) { return p.replace(/\\/g, '/').replace(/\/+/g, '/').replace(/^\/|\/$/g, '') || '/'; }
 export async function requestUrl() { throw new Error('network is not allowed in tests'); }

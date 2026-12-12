@@ -16,6 +16,7 @@ import { ConsentState, openCheckoutIfConsented } from './license/consent';
 import { buildConsentBlock } from './license/consentUi';
 import { obsidianHttpGetJson } from './license/obsidianHttp';
 import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
+import { proConsentIsShown, scrollProSectionIntoView, upgradeCommandShown } from './proScroll';
 
 interface Settings {
 	folder: string;
@@ -159,6 +160,9 @@ export default class ImportwisePlugin extends Plugin {
 	deviceCode = '';
 	deviceLabel = '';
 	private busy = false;
+	private settingTab!: ImportwiseSettingTab;
+	/** Pro notices already shown this session, keyed by the feature the user tried. Not saved. */
+	private readonly proNoticesShown = new Set<string>();
 
 	async onload() {
 		await this.loadSettings();
@@ -191,6 +195,15 @@ export default class ImportwisePlugin extends Plugin {
 				return true;
 			},
 		});
+		this.addCommand({
+			id: 'upgrade-or-enter-license',
+			name: 'Upgrade to Pro or enter license key',
+			checkCallback: (checking) => {
+				if (!upgradeCommandShown(this.isPro(), CHECKOUT_READY)) return false;
+				if (!checking) this.openProSettings();
+				return true;
+			},
+		});
 		this.registerEvent(this.app.workspace.on('file-menu', (menu: Menu, file: TAbstractFile) => {
 			if (file instanceof TFile && file.extension.toLowerCase() === 'docx') {
 				menu.addItem((item) => item.setTitle('Import as note').setIcon('file-input').onClick(() => void this.importOne(this.vaultSource(file))));
@@ -202,15 +215,43 @@ export default class ImportwisePlugin extends Plugin {
 				}));
 			}
 		}));
-		this.addSettingTab(new ImportwiseSettingTab(this.app, this));
+		this.settingTab = new ImportwiseSettingTab(this.app, this);
+		this.addSettingTab(this.settingTab);
 		if (this.settings.license.key) this.app.workspace.onLayoutReady(() => { void this.license.onLoad(); });
 	}
 
 	isPro(): boolean { return this.license.isPro(); }
 
+	/**
+	 * Open this plugin's settings on the Pro section.
+	 * Does not call the network or open a browser; buying stays on the settings page.
+	 * `App.setting` is not in the public typings. eslint-plugin-obsidianmd only
+	 * flags members that are declared there, so a direct `this.app.setting` is a
+	 * type error rather than a lint finding. This cast is the smallest reach
+	 * into that settings opener.
+	 */
+	openProSettings(): void {
+		const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+		if (!setting) return;
+		setting.open();
+		setting.openTabById(this.manifest.id);
+		this.settingTab.scheduleScrollToPro();
+	}
+
 	private proNotice(what: string) {
+		if (this.proNoticesShown.has(what)) return;
+		this.proNoticesShown.add(what);
 		const how = CHECKOUT_READY ? 'To buy Pro (US$12 once) or enter your license key, open Settings → Importwise.' : 'Pro is not on sale yet.';
-		new Notice(`${what} is part of Importwise Pro. Importing one document at a time is free. ${how}`, 10000);
+		const message = `${what} is part of Importwise Pro. Importing one document at a time is free. ${how}`;
+		const fragment = createFragment();
+		fragment.appendText(message);
+		const open = fragment.createEl('button', { cls: 'importwise-pro-open', text: 'Open Pro settings', attr: { type: 'button' } });
+		let notice: Notice | undefined;
+		open.addEventListener('click', () => {
+			notice?.hide();
+			this.openProSettings();
+		});
+		notice = new Notice(fragment, 10000);
 	}
 
 	private proFeatures(): ProFeatures {
@@ -358,9 +399,43 @@ class ImportwiseSettingTab extends PluginSettingTab {
 	private buyGate: BuyGate | null = null;
 	private consent: ConsentState | null = null;
 	private keyDraft = '';
+	/** Set when settings are opened onto Pro; cleared once the section is in view or the tab hides. */
+	private pendingScrollToPro = false;
+	private scrollTimer = 0;
 	constructor(app: App, private plugin: ImportwisePlugin) { super(app, plugin); }
 
-	hide(): void { this.buyGate = null; this.consent = null; }
+	/** Command or notice link: scroll to Pro after the tab is drawn, and again when the region check finishes. */
+	scheduleScrollToPro(): void {
+		this.pendingScrollToPro = true;
+		window.clearTimeout(this.scrollTimer);
+		const tick = (n: number) => {
+			if (!this.pendingScrollToPro) return;
+			const root = this.containerEl as { querySelector?: unknown } | undefined;
+			if (!root || typeof root.querySelector !== 'function') {
+				this.pendingScrollToPro = false;
+				return;
+			}
+			this.scrollToProSection();
+			if (this.pendingScrollToPro && n < 25) this.scrollTimer = window.setTimeout(() => tick(n + 1), 50);
+		};
+		if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => tick(0));
+		else tick(0);
+	}
+
+	scrollToProSection(): boolean {
+		const ok = scrollProSectionIntoView(this.containerEl);
+		if (proConsentIsShown(this.containerEl)) this.pendingScrollToPro = false;
+		else if (!CHECKOUT_READY || this.plugin.isPro()) this.pendingScrollToPro = false;
+		else if (this.buyGate && this.buyGate.current !== 'unknown') this.pendingScrollToPro = false;
+		return ok;
+	}
+
+	hide(): void {
+		this.pendingScrollToPro = false;
+		window.clearTimeout(this.scrollTimer);
+		this.buyGate = null;
+		this.consent = null;
+	}
 
 	private refresh(): void {
 		if (requireApiVersion('1.13.0')) this.update();
@@ -377,10 +452,16 @@ class ImportwiseSettingTab extends PluginSettingTab {
 			: lic.state.status === 'invalid' ? 'Pro is locked: this key isn\'t active.' : 'You\'re on the free version. Importing one document at a time is free.';
 		rows.push({ name: 'Status', desc: lic.state.message ? `${status} ${lic.state.message}` : status,
 			// No region request at all while checkout is not ready.
-			build: () => {
+			build: (st) => {
+				st.setClass('iw-pro-section');
 				if (!CHECKOUT_READY || pro) return;
 				const gate = this.buyGate ?? (this.buyGate = new BuyGate(obsidianHttpGetJson));
-				void gate.ensure(() => this.refresh());
+				void gate.ensure(() => {
+					this.refresh();
+					if (!this.pendingScrollToPro) return;
+					if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(() => { if (this.pendingScrollToPro) this.scrollToProSection(); });
+					else this.scrollToProSection();
+				});
 			} });
 		rows.push(
 			{ name: 'Keep comments', desc: 'Word comments become CriticMarkup comments next to the text they belong to.', visible: () => pro,
@@ -477,7 +558,10 @@ class ImportwiseSettingTab extends PluginSettingTab {
 		el.empty();
 		el.addClass('importwise-settings');
 		for (const sec of this.sections()) {
-			if (sec.heading) new Setting(el).setName(sec.heading).setHeading();
+			if (sec.heading) {
+				const heading = new Setting(el).setName(sec.heading).setHeading();
+				if (sec.heading === 'Pro') heading.setClass('iw-pro-section');
+			}
 			for (const r of sec.rows) if (!r.visible || r.visible()) ImportwiseSettingTab.fill(new Setting(el), r);
 		}
 	}

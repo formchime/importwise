@@ -39,6 +39,8 @@ Not imported: charts and SmartArt (the import tells you how many were left out),
 3. Check the preview: word count, what was found, and anything that could not be imported. Change the note name or folder if you like.
 4. Press **Import**.
 
+**Upgrade to Pro or enter license key** opens Settings → Importwise at the Pro section. It is not shown while Pro is active.
+
 Importwise never overwrites a note. If the name is taken, it adds a number (`Report 1`). A file picked from your device is read once and is not copied into your vault.
 
 ## Pro
