@@ -18,7 +18,7 @@ export interface StyleInfo {
 	italic: boolean;
 }
 
-export interface NumLevel { format: string; start: number }
+export interface NumLevel { format: string; start: number; text: string }
 export interface Numbering { levels: Map<string, Map<number, NumLevel>> }
 
 export interface CoreProps { title: string; author: string; created: string; modified: string; subject: string; keywords: string }
@@ -119,7 +119,7 @@ function parseNumbering(doc: Document | null): Numbering {
 			const ilvl = Number(attr(lvl, 'ilvl') ?? 0);
 			const format = attr(child(lvl, 'numFmt'), 'val') ?? 'decimal';
 			const start = Number(attr(child(lvl, 'start'), 'val') ?? 1);
-			into.set(ilvl, { format, start: Number.isFinite(start) ? start : 1 });
+			into.set(ilvl, { format, start: Number.isFinite(start) ? start : 1, text: attr(child(lvl, 'lvlText'), 'val') ?? '' });
 		}
 	};
 	for (const a of kids(doc.documentElement)) {
@@ -142,7 +142,7 @@ function parseNumbering(doc: Document | null): Numbering {
 			const lvl = child(o, 'lvl');
 			if (lvl) { const tmp = new Map<number, NumLevel>(); readLevels(o, tmp); const v = tmp.get(ilvl); if (v) base.set(ilvl, v); }
 			const so = attr(child(o, 'startOverride'), 'val');
-			if (so !== null) { const cur = base.get(ilvl) ?? { format: 'decimal', start: 1 }; base.set(ilvl, { ...cur, start: Number(so) || 1 }); }
+			if (so !== null) { const cur = base.get(ilvl) ?? { format: 'decimal', start: 1, text: '' }; base.set(ilvl, { ...cur, start: Number(so) || 1 }); }
 		}
 		levels.set(id, base);
 	}
