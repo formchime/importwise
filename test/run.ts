@@ -9,6 +9,7 @@ import { formatUrl, IMG_RE } from '../src/core/convert';
 import { baseName, buildNote, frontmatter, resolveMedia, safeName, summarize, uniquePath } from '../src/core/note';
 import { XmlParser } from '../src/core/xml';
 import { CHECKOUT_READY, CHECKOUT_URL, checkRegion } from '../src/license/checkout';
+import { proConsentIsShown, scrollProSectionIntoView, upgradeCommandShown } from '../src/proScroll';
 import { DEFAULT_LICENSE_CONFIG, LicenseManager } from '../src/license/licenseManager';
 import { EMPTY_LICENSE, HttpPost } from '../src/license/types';
 
@@ -33,6 +34,38 @@ function eq<T>(actual: T, expected: T, message?: string) {
 }
 function has(body: string, part: string) { assert(body.includes(part), `missing ${JSON.stringify(part)} in:\n${body}`); }
 function lacks(body: string, part: string) { assert(!body.includes(part), `unexpected ${JSON.stringify(part)} in:\n${body}`); }
+interface FakeEl {
+	cls: string;
+	hidden: boolean;
+	scrolled: number;
+	parentElement: FakeEl | null;
+	style: { display?: string };
+	children: FakeEl[];
+	querySelector(sel: string): FakeEl | null;
+	scrollIntoView(): void;
+}
+function fakeEl(cls: string): FakeEl {
+	const node: FakeEl = {
+		cls, hidden: false, scrolled: 0, parentElement: null, style: {}, children: [],
+		querySelector(sel) {
+			const want = sel.startsWith('.') ? sel.slice(1) : sel;
+			const walk = (n: FakeEl): FakeEl | null => {
+				if (n.cls.split(/\s+/).includes(want)) return n;
+				for (const c of n.children) { const found = walk(c); if (found) return found; }
+				return null;
+			};
+			for (const c of node.children) { const found = walk(c); if (found) return found; }
+			return null;
+		},
+		scrollIntoView() { node.scrolled++; },
+	};
+	return node;
+}
+function fakeRoot(...children: FakeEl[]): FakeEl {
+	const root = fakeEl('root');
+	for (const c of children) { c.parentElement = root; root.children.push(c); }
+	return root;
+}
 function throwsOpen(fn: () => unknown, re: RegExp) {
 	try { fn(); } catch (e) { assert(e instanceof DocxOpenError, `not a DocxOpenError: ${String(e)}`); assert(re.test(e.message), e.message); return; }
 	throw new Error('did not throw');
@@ -245,7 +278,12 @@ test('Manifest, versions and package agree; listing rules', () => {
 	eq(manifest.isDesktopOnly, false);
 	eq(manifest.author, 'Smallbench Labs');
 	const main = readFileSync(join(root, 'src/main.ts'), 'utf8');
-	for (const m of main.matchAll(/id: '([a-z0-9-]+)'/g)) assert(!m[1]!.includes('importwise'), `command id ${m[1]} includes the plugin id`);
+	for (const m of main.matchAll(/id: '([a-z0-9-]+)'/g)) {
+		assert(!m[1]!.includes('importwise'), `command id ${m[1]} includes the plugin id`);
+		assert(!m[1]!.includes('obsidian'), `command id ${m[1]} includes obsidian`);
+	}
+	has(main, "id: 'upgrade-or-enter-license'");
+	has(main, "name: 'Upgrade to Pro or enter license key'");
 });
 
 test('README says "not on sale yet" exactly while checkout is closed', () => {
@@ -299,6 +337,26 @@ test('License: with real IDs, only the Importwise benefit unlocks Pro', async ()
 	assert(right.isPro(), 'matching benefit unlocks');
 	eq(await checkRegion(async () => ({ status: 200, json: { blocked: true } }), 10, () => new Promise(() => {})), 'blocked');
 	eq(await checkRegion(async () => ({ status: 500, json: null }), 10, () => new Promise(() => {})), 'error');
+});
+
+test('Upgrade command is visible only when Pro is off and checkout is open; settings scroll targets Pro', () => {
+	eq(upgradeCommandShown(false, true), true);
+	eq(upgradeCommandShown(true, true), false);
+	eq(upgradeCommandShown(false, false), false);
+	eq(upgradeCommandShown(true, false), false);
+	const section = fakeEl('iw-pro-section');
+	const root = fakeRoot(section);
+	assert(scrollProSectionIntoView(root) && section.scrolled === 1, 'scrolls to the Pro section');
+	eq(proConsentIsShown(root), false);
+	const consent = fakeEl('iw-consent-block');
+	const withConsent = fakeRoot(fakeEl('iw-pro-section'), consent);
+	assert(scrollProSectionIntoView(withConsent) && consent.scrolled === 1, 'prefers the consent block');
+	eq(proConsentIsShown(withConsent), true);
+	consent.hidden = true;
+	const hiddenConsent = fakeRoot(section, consent);
+	assert(scrollProSectionIntoView(hiddenConsent) && section.scrolled === 2 && consent.scrolled === 1, 'hidden consent falls back to Pro');
+	eq(scrollProSectionIntoView({ querySelector: () => null }), false);
+	eq(proConsentIsShown(null), false);
 });
 
 void Promise.all(jobs).then(() => {

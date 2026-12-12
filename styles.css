@@ -8,6 +8,7 @@
 .importwise-suggestion-note { color: var(--text-muted); font-size: var(--font-ui-smaller); margin-top: 2px; }
 .importwise-file-input { display: none; }
 .importwise-settings .setting-item-description { line-height: 1.45; }
+.notice .importwise-pro-open { display: inline; margin-left: 0.4em; padding: 0; border: 0; background: none; color: var(--text-accent); font: inherit; line-height: inherit; text-decoration: underline; cursor: pointer; }
 
 /* Purchase consent block (same layout and contrast fixes as Passagewise) */
 .iw-consent-block { display: flex; flex-direction: column; align-items: flex-start; margin-top: var(--size-4-2); }
