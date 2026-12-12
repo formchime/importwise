@@ -33,6 +33,20 @@ function eq<T>(actual: T, expected: T, message?: string) {
 	if (actual !== expected) throw new Error(`${message ? `${message}: ` : ''}expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
 }
 function has(body: string, part: string) { assert(body.includes(part), `missing ${JSON.stringify(part)} in:\n${body}`); }
+function eqMd(actual: string, expectedFile: string) {
+	const expected = readFileSync(join(root, 'test/expected', expectedFile), 'utf8');
+	const norm = (s: string) => s.replace(/\uFDD0IMG(\d+)\uFDD0/g, (_m, id: string) => `{{IMG:${id}}}`);
+	const a = norm(actual);
+	const e = norm(expected);
+	if (a === e) return;
+	const al = a.split('\n');
+	const el = e.split('\n');
+	const lines: string[] = [];
+	for (let i = 0; i < Math.max(al.length, el.length) && lines.length < 8; i++) {
+		if (al[i] !== el[i]) lines.push(`L${i + 1}\n  expected ${JSON.stringify(el[i])}\n  actual   ${JSON.stringify(al[i])}`);
+	}
+	throw new Error(`${expectedFile} (${al.length} lines, expected ${el.length})\n${lines.join('\n')}`);
+}
 function lacks(body: string, part: string) { assert(!body.includes(part), `unexpected ${JSON.stringify(part)} in:\n${body}`); }
 interface FakeEl {
 	cls: string;
@@ -142,6 +156,76 @@ test('LibreOffice: headings, nested numbered list, separate bullet list, table a
 	has(b, '| Owner | Task |\n| --- | --- |\n| Ann | Budget |');
 	has(b, 'Visit [FormChime](https://formchime.com/).');
 	eq(result.media.length, 0);
+});
+
+// ---------- Microsoft Word and Google Docs exports ----------
+
+test('Word export: full Markdown, including merged cells, page breaks, CJK and links', () => {
+	const { result, core } = load('word-export.docx');
+	eqMd(result.body, 'word-export.md');
+	eq(result.stats.headings, 5);
+	eq(result.stats.tables, 1);
+	eq(result.stats.images, 1);
+	eq(result.stats.footnotes, 2);
+	eq(result.stats.links, 3);
+	eq(result.stats.comments, 1);
+	eq(result.stats.revisions, 2);
+	eq(result.media.length, 1);
+	eq(result.media[0]!.ext, 'png');
+	eq(result.media[0]!.alt, 'Red square');
+	eq(result.media[0]!.data[0], 0x89);
+	eq(core.title, 'Quarterly update');
+	eq(core.author, 'FormChime');
+	lacks(result.body, 'SECRET');
+	lacks(result.body, 'CONFIDENTIAL');
+	lacks(result.body, '\uF0B7');
+	lacks(result.body, '10 dollars');
+	lacks(result.body, 'Check the total against the ledger');
+	has(result.body, 'The \u201cquoted\u201d total isn\u2019t final \u2014 see the notes\u2026');
+	has(result.body, '**\u7c97\u9ad4**');
+	const note = buildNote(result, core, { addProperties: true, sourceName: 'Quarterly update.docx' }, (id) => `{{IMG:${id}}}`);
+	assert(note.startsWith('---\ntitle: "Quarterly update"\nauthor: "FormChime"\ncreated: 2026-06-01\nmodified: 2026-06-02\nsubject: "Fixture"\nsource: "Quarterly update.docx"\n---\n\n'), note.slice(0, 220));
+});
+
+test('Word export Pro: comments and tracked changes become CriticMarkup', () => {
+	const b = load('word-export.docx', true).result.body;
+	eqMd(b, 'word-export.pro.md');
+	has(b, 'total{>>Reviewer: Check the total against the ledger.<<}');
+	has(b, 'The price was {--10 dollars--}{++12 dollars++} per seat.');
+	has(b, 'The draft is **approved** for release.');
+});
+
+test('Google Docs export: full Markdown, including numbering.xml lists, shading and checklists', () => {
+	const { result, core } = load('google-docs-export.docx');
+	eqMd(result.body, 'google-docs-export.md');
+	eq(result.stats.headings, 5);
+	eq(result.stats.tables, 1);
+	eq(result.stats.images, 1);
+	eq(result.stats.footnotes, 1);
+	eq(result.stats.links, 3);
+	eq(result.stats.comments, 1);
+	eq(result.stats.revisions, 2);
+	eq(result.media.length, 1);
+	eq(result.media[0]!.ext, 'png');
+	eq(result.media[0]!.alt, 'Blue square');
+	eq(result.media[0]!.data[0], 0x89);
+	eq(core.title, 'Meeting notes');
+	eq(core.author, 'FormChime');
+	has(result.body, '10\u00A0kg');
+	has(result.body, 'item\u00A01');
+	has(result.body, '- [ ] Book the room\n- [x] Send the agenda\n\t- [ ] Attach the notes');
+	lacks(result.body, 'CONFIDENTIAL');
+	lacks(result.body, 'Monday works');
+	lacks(result.body, '\u25CF');
+	const note = buildNote(result, core, { addProperties: true, sourceName: 'Meeting notes.docx' }, () => '');
+	assert(note.startsWith('---\ntitle: "Meeting notes"\nauthor: "FormChime"\ncreated: 2026-06-01\nmodified: 2026-06-02\nsubject: "Fixture"\nsource: "Meeting notes.docx"\n---\n\n'), note.slice(0, 220));
+});
+
+test('Google Docs export Pro: suggestion and comment markup', () => {
+	const b = load('google-docs-export.docx', true).result.body;
+	eqMd(b, 'google-docs-export.pro.md');
+	has(b, 'date{>>Editor: Monday works.<<}');
+	has(b, 'The room holds {--8--}{++12++} people.');
 });
 
 // ---------- Docxwise output ----------

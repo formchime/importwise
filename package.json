@@ -1,11 +1,11 @@
 {
 	"name": "importwise",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"description": "Import Word .docx files as clean Markdown notes with headings, lists, tables, images, footnotes and links. Nothing is overwritten. Works on desktop and mobile. Optional Pro upgrade.",
 	"scripts": {
 		"build": "tsc --noEmit -p . && node esbuild.config.mjs production",
 		"dev": "node esbuild.config.mjs",
-		"fixtures": "python3 tools/make_fixtures.py",
+		"fixtures": "python3 tools/make_office_fixtures.py && python3 tools/make_fixtures.py",
 		"test": "esbuild test/run.ts --bundle --platform=node --outfile=out/run.cjs --log-level=warning && node out/run.cjs && esbuild test/plugin.ts --bundle --platform=node --outfile=out/plugin.cjs --alias:obsidian=./test/obsidian-mock.ts --log-level=warning && node out/plugin.cjs",
 		"lint": "eslint ."
 	},

@@ -80,7 +80,7 @@ The settings tab has a **More from Smallbench Labs** section with plain links to
 
 ## Known limits
 
-- Tested with documents written by python-docx, LibreOffice and Docxwise (see `test/fixtures`). Files saved by Microsoft Word and Google Docs use the same format, but have not been part of the automated tests yet.
+- Tested with documents written by python-docx, LibreOffice and Docxwise, and with fixtures that follow the .docx structure Microsoft Word and Google Docs write (see `test/fixtures`).
 - Mobile support relies only on APIs available on mobile; it has not been checked on a real phone yet.
 - Very large documents (hundreds of pages with many images) can take a while on a phone.
 
@@ -95,7 +95,7 @@ npm install
 npm run build   # type check + bundle main.js
 npm run lint
 npm test        # converts the fixtures in test/fixtures and checks the Markdown
-npm run fixtures  # rebuilds the python-docx and LibreOffice fixtures (needs python-docx and soffice)
+npm run fixtures  # rebuilds fixtures. Word and Google Docs fixtures need only Python 3; the python-docx and LibreOffice fixtures also need python-docx and soffice
 ```
 
 The `docxwise-*.docx` fixtures are files written by Docxwise's own test suite.

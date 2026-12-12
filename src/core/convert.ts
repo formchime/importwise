@@ -205,7 +205,7 @@ export class DocxConverter {
 			const lvl = defs?.get(ilvl) ?? defs?.get(0);
 			if (lvl && lvl.format !== 'none') {
 				this.stats.listItems++;
-				const marker = lvl.format === 'bullet' ? '-' : `${this.nextNumber(numId, ilvl, lvl.start)}.`;
+				const marker = lvl.format === 'bullet' ? (checkboxMarker(lvl.text) ?? '-') : `${this.nextNumber(numId, ilvl, lvl.start)}.`;
 				return { kind: 'list', level: Math.min(ilvl, 8), marker, md: this.renderItems(items, '\n') };
 			}
 		}
@@ -243,11 +243,14 @@ export class DocxConverter {
 			const span = items.slice(i, j).map((t) => (t.raw && t.text === '\n' ? { ...t, text: '\uFDD1' } : t));
 			let md = emitInline(span, inline).replace(/\uFDD1/g, lineBreak === '\n' ? '\n' : lineBreak);
 			if (first.link) {
-				const label = md.trim() || escapeUrlLabel(first.link);
-				md = `[${label}](${formatUrl(first.link)})`;
+				// Google Docs often puts the spaces around a link inside the hyperlink element.
+				const { lead, core, trail } = peelSpace(md);
+				const label = core || escapeUrlLabel(first.link);
+				md = `${lead}[${label}](${formatUrl(first.link)})${core ? trail : ''}`;
 				this.stats.links++;
 			} else if (first.anchor !== undefined) {
-				md = `\uFDD0A${first.anchor}|${md}\uFDD0`;
+				const { lead, core, trail } = peelSpace(md);
+				md = `${lead}\uFDD0A${first.anchor}|${core}\uFDD0${trail}`;
 			}
 			if (first.rev === 'ins' && md.trim()) md = `{++${md}++}`;
 			if (first.rev === 'del' && md.trim()) md = `{--${md}--}`;
@@ -342,13 +345,26 @@ export class DocxConverter {
 		}
 		if (!rPr) return f;
 		const on = (n: string) => { const e = child(rPr, n); return e ? flag(e) : undefined; };
-		const b = on('b'); if (b !== undefined) f.b = b;
-		const i = on('i'); if (i !== undefined) f.i = i;
+		// Word bolds or italicizes East Asian text with w:bCs / w:iCs and may omit w:b / w:i.
+		const b = on('b');
+		const bCs = on('bCs');
+		if (b !== undefined) f.b = b;
+		else if (bCs) f.b = true;
+		const i = on('i');
+		const iCs = on('iCs');
+		if (i !== undefined) f.i = i;
+		else if (iCs) f.i = true;
 		if (on('strike') || on('dstrike')) f.s = true;
 		const u = child(rPr, 'u');
 		if (u && (attr(u, 'val') ?? 'single') !== 'none') f.u = true;
 		const hl = child(rPr, 'highlight');
 		if (hl && (attr(hl, 'val') ?? 'none') !== 'none') f.hl = true;
+		else {
+			// Google Docs exports the highlight tool as run shading, not w:highlight.
+			const shd = child(rPr, 'shd');
+			const fill = (attr(shd, 'fill') ?? '').toUpperCase();
+			if (shd && (attr(shd, 'val') ?? '') !== 'nil' && fill && fill !== 'AUTO' && fill !== 'FFFFFF') f.hl = true;
+		}
 		const va = attr(child(rPr, 'vertAlign'), 'val');
 		if (va === 'superscript') f.sup = true;
 		if (va === 'subscript') f.sub = true;
@@ -373,7 +389,8 @@ export class DocxConverter {
 				case 'tab': case 'ptab': push(' '); break;
 				case 'br': case 'cr': {
 					const type = attr(k, 'type');
-					if (type === 'page' || type === 'column') break;
+					// A page break is not kept as layout, but it must not glue the words on either side.
+					if (type === 'page' || type === 'column') { push('\n\n', true); break; }
 					push('\n', true);
 					break;
 				}
@@ -531,8 +548,16 @@ export class DocxConverter {
 			.flatMap((k) => (local(k) === 'tr' ? [k] : descendants(k, 'tr')));
 		const cellBlocks: Block[][][] = [];
 		for (const tr of rowEls) {
-			const row: string[] = [];
-			const rowBlocks: Block[][] = [];
+			const trPr = child(tr, 'trPr');
+			const gridCount = (name: string) => {
+				const n = Number(attr(child(trPr, name), 'val') ?? 0);
+				return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+			};
+			// Word omits a vertically merged cell and records the gap as gridBefore. Without it, later columns shift left.
+			const before = gridCount('gridBefore');
+			const after = gridCount('gridAfter');
+			const row: string[] = Array.from({ length: before }, () => '');
+			const rowBlocks: Block[][] = Array.from({ length: before }, () => []);
 			const cells = kids(tr).flatMap((k) => (local(k) === 'tc' ? [k] : local(k) === 'sdt' || local(k) === 'customXml' ? descendants(k, 'tc') : []));
 			for (const tc of cells) {
 				const tcPr = child(tc, 'tcPr');
@@ -550,6 +575,7 @@ export class DocxConverter {
 				rowBlocks.push(blocks);
 				for (let s = 1; s < span; s++) { row.push(''); rowBlocks.push([]); }
 			}
+			for (let s = 0; s < after; s++) { row.push(''); rowBlocks.push([]); }
 			rows.push(row);
 			cellBlocks.push(rowBlocks);
 		}
@@ -598,12 +624,28 @@ export class DocxConverter {
 	private resolveAnchors(md: string): string {
 		return md.replace(ANCHOR_RE, (_m, name: string, label: string) => {
 			const heading = this.anchors.get(name);
-			if (!heading || !this.headings.includes(heading)) return label;
-			const target = heading.replace(/[#|^[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+		if (!heading || !this.headings.includes(heading)) return label;
+		this.stats.links++;
+		const target = heading.replace(/[#|^[\]]/g, ' ').replace(/\s+/g, ' ').trim();
 			const plainLabel = label.replace(/\\(.)/g, '$1').trim();
 			return plainLabel === target ? `[[#${target}]]` : `[[#${target}\\|${plainLabel}]]`.replace('\\|', '|');
 		});
 	}
+}
+
+/** Checklist glyphs Google Docs stores in numbering.xml rather than in the paragraph. */
+function checkboxMarker(lvlText: string): string | null {
+	const t = lvlText.trim();
+	if (t === '☐' || t === '□') return '- [ ]';
+	if (t === '☒' || t === '☑' || t === '✓' || t === '✔') return '- [x]';
+	return null;
+}
+
+function peelSpace(md: string): { lead: string; core: string; trail: string } {
+	const core = md.trim();
+	if (!core) return { lead: '', core: '', trail: '' };
+	const start = md.indexOf(core);
+	return { lead: md.slice(0, start), core, trail: md.slice(start + core.length) };
 }
 
 function escapeMd(t: string): string {
