@@ -36,7 +36,7 @@ Not imported: charts and SmartArt (the import tells you how many were left out),
 
 1. Run **Importwise: Import a Word document** from the command palette, or click the ribbon icon.
 2. Choose a `.docx` file on this device, or one that is already in your vault. You can also right-click a `.docx` file in the file explorer and choose **Import as note**.
-3. Check the preview: word count, what was found, and anything that could not be imported. Change the note name or folder if you like.
+3. Check the preview: word count, what was found, and anything that could not be imported. Change the note name or folder if you like. When the document has comments, tracked changes or equations, **See Importwise Pro** is shown next to that note. Choosing it opens the Pro section of settings and leaves the note unwritten; run Importwise again after you activate.
 4. Press **Import**.
 
 **Upgrade to Pro or enter license key** opens Settings → Importwise at the Pro section. It is not shown while Pro is active.
@@ -67,6 +67,8 @@ Pro is not sold in Japan. After you buy, Polar emails you a license key; paste i
 ## Accounts
 
 No account is needed to use the plugin. Buying Pro happens on Polar's checkout page (Polar is the merchant of record), which asks for an email address for the receipt and license key.
+
+The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.
 
 ## More from Smallbench Labs
 

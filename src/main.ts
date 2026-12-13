@@ -3,7 +3,7 @@ import {
 	SettingDefinitionGroup, SettingDefinitionItem, TAbstractFile, TFile, TFolder, normalizePath, requestUrl, requireApiVersion,
 } from 'obsidian';
 import { importDocx, ImportedDoc, isDocxName, ProFeatures, proOptions } from './core/importDocx';
-import { baseName, buildNote, resolveMedia, safeName, summarize, uniquePath } from './core/note';
+import { baseName, buildNote, proKeepsList, resolveMedia, safeName, summarize, uniquePath } from './core/note';
 import { MediaFile } from './core/convert';
 import { XmlParser } from './core/xml';
 import { DocxOpenError } from './core/zip';
@@ -42,6 +42,42 @@ const DEFAULTS: Settings = {
 	equationsAsLatex: true,
 	license: { ...EMPTY_LICENSE },
 };
+
+/** Static sentence on the Get Pro row. The price phrase links to the bundle page; nothing is fetched. */
+const BUNDLE_URL = 'https://formchime.com/obsidian-bundle/';
+const BUNDLE_PRICE = 'US$39 once instead of US$55';
+const GET_PRO_DESC = 'Batch import, comments, tracked changes and LaTeX equations. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan. Using more than one FormChime plugin? All four Pro licenses are US$39 once instead of US$55.';
+const PAID_HINT = 'Paid? Polar emails your license key. Paste it into License key below and press Activate. No email? Check spam or sign in at polar.sh/formchime/portal.';
+const PREVIEW_KEPT_NOTICE = 'Your import was not written. Run Importwise again after you activate.';
+
+/**
+ * The preview offers Pro only when this build can sell it, the user is not on Pro,
+ * and the document actually has comments, tracked changes or equations.
+ */
+export function previewProOfferVisible(checkoutReady: boolean, isPro: boolean, proHints: readonly string[]): boolean {
+	return checkoutReady && !isPro && proHints.length > 0;
+}
+
+/** Turns the bundle price in the Get Pro description into a link. Same open path as the Terms link. */
+function linkBundlePrice(descEl: HTMLElement, openUrl: (url: string) => void): void {
+	const full = descEl.textContent ?? '';
+	const at = full.indexOf(BUNDLE_PRICE);
+	if (at < 0) return;
+	descEl.empty();
+	descEl.appendText(full.slice(0, at));
+	const link = descEl.createEl('a', {
+		cls: 'iw-bundle-link',
+		text: BUNDLE_PRICE,
+		attr: { href: BUNDLE_URL, target: '_blank', rel: 'noopener' },
+	});
+	link.createSpan({ cls: 'iw-sr-only', text: ' (opens in new window)' });
+	link.addEventListener('click', (e) => {
+		e.preventDefault();
+		e.stopPropagation();
+		openUrl(BUNDLE_URL);
+	});
+	descEl.appendText(full.slice(at + BUNDLE_PRICE.length));
+}
 
 /** Other Smallbench Labs plugins, shown as plain links in settings (static, no network). */
 const MORE_PLUGINS = [
@@ -98,7 +134,7 @@ class DocxPickerModal extends FuzzySuggestModal<PickItem> {
 }
 
 /** Shows what will be imported and where, before anything is written. */
-class PreviewModal extends Modal {
+export class PreviewModal extends Modal {
 	private noteName: string;
 	private folder: string;
 	private addProperties: boolean;
@@ -120,6 +156,18 @@ class PreviewModal extends Modal {
 		if (sum.warnings.length) {
 			const ul = contentEl.createEl('ul', { cls: 'importwise-warnings' });
 			for (const w of sum.warnings) ul.createEl('li', { text: w });
+		}
+		if (previewProOfferVisible(CHECKOUT_READY, this.plugin.isPro(), sum.proHints)) {
+			const offer = contentEl.createDiv({ cls: 'importwise-pro-offer' });
+			offer.createEl('p', { text: `This document has ${proKeepsList(sum.proHints)} that Pro keeps.` });
+			const seePro = offer.createEl('button', { text: 'See Importwise Pro', attr: { type: 'button' } });
+			seePro.addEventListener('click', () => {
+				// Settings is a modal too, and Obsidian shows one modal at a time, so the preview
+				// closes first. The note has not been written; the notice says to import again.
+				this.close();
+				this.plugin.openProSettings();
+				new Notice(PREVIEW_KEPT_NOTICE);
+			});
 		}
 		new Setting(contentEl).setName('Note name').addText((t) => t.setValue(this.noteName).onChange((v) => { this.noteName = v; }));
 		new Setting(contentEl).setName('Folder').setDesc('Leave empty for the vault root. Images go where your attachment setting says.')
@@ -398,6 +446,8 @@ interface Section { heading?: string; rows: Row[] }
 class ImportwiseSettingTab extends PluginSettingTab {
 	private buyGate: BuyGate | null = null;
 	private consent: ConsentState | null = null;
+	/** Shown after Buy opens checkout. Forgotten when the settings tab closes. Not saved. */
+	private showPaidGuidance = false;
 	private keyDraft = '';
 	/** Set when settings are opened onto Pro; cleared once the section is in view or the tab hides. */
 	private pendingScrollToPro = false;
@@ -435,6 +485,13 @@ class ImportwiseSettingTab extends PluginSettingTab {
 		window.clearTimeout(this.scrollTimer);
 		this.buyGate = null;
 		this.consent = null;
+		this.showPaidGuidance = false;
+	}
+
+	private renderPaidGuidance(infoEl: HTMLElement): void {
+		infoEl.querySelectorAll('.iw-paid-hint').forEach((el) => el.remove());
+		if (!this.showPaidGuidance) return;
+		infoEl.createDiv({ cls: 'iw-paid-hint', text: PAID_HINT });
 	}
 
 	private refresh(): void {
@@ -477,15 +534,25 @@ class ImportwiseSettingTab extends PluginSettingTab {
 			{ name: 'Importwise Pro', desc: 'Adds batch import, comments, tracked changes and equations as LaTeX. US$12 once. Not on sale yet.', visible: () => !pro && !CHECKOUT_READY },
 			{ name: 'Checking region…', visible: () => CHECKOUT_READY && !pro && gateState() === 'unknown' },
 			{ name: 'Importwise Pro', desc: 'Couldn\'t check your region. Reopen settings later to try again.', visible: () => CHECKOUT_READY && !pro && gateState() === 'error' },
-			{ name: 'Get Importwise Pro', desc: 'Batch import, comments, tracked changes and LaTeX equations. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan.',
+			{ name: 'Get Importwise Pro', desc: GET_PRO_DESC,
 				visible: () => CHECKOUT_READY && !pro && gateState() === 'show',
 				build: (st) => {
+					const openUrl = (u: string) => { window.open(u); };
+					linkBundlePrice(st.descEl, openUrl);
 					st.infoEl.querySelectorAll('.iw-consent-block').forEach((e) => e.remove());
 					const consent = this.consent = new ConsentState();
-					const { block } = buildConsentBlock(st.infoEl, consent, () => openCheckoutIfConsented(consent, CHECKOUT_URL, (u) => {
-						if (!CHECKOUT_READY) { new Notice('Importwise Pro is not on sale yet.'); return; }
-						window.open(u);
-					}), (u) => { window.open(u); });
+					const { block } = buildConsentBlock(st.infoEl, consent, () => {
+						const opened = openCheckoutIfConsented(consent, CHECKOUT_URL, (u) => {
+							if (!CHECKOUT_READY) { new Notice('Importwise Pro is not on sale yet.'); return; }
+							window.open(u);
+						});
+						if (opened) {
+							this.showPaidGuidance = true;
+							this.renderPaidGuidance(st.infoEl);
+						}
+						return opened;
+					}, openUrl);
+					this.renderPaidGuidance(st.infoEl);
 					return () => block.remove();
 				} },
 		];

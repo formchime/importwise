@@ -6,7 +6,7 @@ import { DocxOpenError, sniff } from '../src/core/zip';
 import { escapeText } from '../src/core/inline';
 import { ommlToLatex, ommlPlainText } from '../src/core/math';
 import { formatUrl, IMG_RE } from '../src/core/convert';
-import { baseName, buildNote, frontmatter, resolveMedia, safeName, summarize, uniquePath } from '../src/core/note';
+import { baseName, buildNote, frontmatter, proKeepsList, resolveMedia, safeName, summarize, uniquePath } from '../src/core/note';
 import { XmlParser } from '../src/core/xml';
 import { CHECKOUT_READY, CHECKOUT_URL, checkRegion } from '../src/license/checkout';
 import { proConsentIsShown, scrollProSectionIntoView, upgradeCommandShown } from '../src/proScroll';
@@ -317,9 +317,27 @@ test('Import summary: free mode says what Pro would keep; Pro mode says what was
 	assert(free.warnings.some((w) => /1 comment left out\. Importwise Pro/.test(w)), free.warnings.join('\n'));
 	assert(free.warnings.some((w) => /2 tracked changes imported as accepted/.test(w)), free.warnings.join('\n'));
 	assert(free.warnings.some((w) => /1 equation imported as plain text/.test(w)), free.warnings.join('\n'));
+	eq(free.proHints.join('|'), '1 comment|2 tracked changes|1 equation');
+	eq(proKeepsList(free.proHints), '1 comment, 2 tracked changes and 1 equation');
+	const shaped = summarize(
+		{ ...result, stats: { ...result.stats, comments: 2, revisions: 0, equations: 1 } },
+		proOptions(false, { comments: true, revisions: true, equations: true }),
+	);
+	eq(proKeepsList(shaped.proHints), '2 comments and 1 equation');
+	assert(shaped.warnings.some((w) => /2 comments left out/.test(w)) && !shaped.warnings.some((w) => /tracked change/.test(w)), shaped.warnings.join('\n'));
+	const chartsOnly = summarize(
+		{ ...result, stats: { ...result.stats, comments: 0, revisions: 0, equations: 0, charts: 1 } },
+		proOptions(false, { comments: true, revisions: true, equations: true }),
+	);
+	eq(chartsOnly.proHints.length, 0);
+	const plain = summarize(load('libreoffice-notes.docx').result, proOptions(false, { comments: true, revisions: true, equations: true }));
+	eq(plain.proHints.length, 0);
 	const pro = summarize(load('python-docx-basic.docx', true).result, proOptions(true, { comments: true, revisions: true, equations: true }));
 	assert(pro.warnings.some((w) => /kept as CriticMarkup comments/.test(w)), pro.warnings.join('\n'));
 	assert(!pro.warnings.some((w) => /Importwise Pro/.test(w)), 'no upsell when Pro is active');
+	eq(pro.proHints.length, 0);
+	const equationsOff = summarize(load('python-docx-basic.docx', true).result, proOptions(true, { comments: true, revisions: true, equations: false }));
+	eq(equationsOff.proHints.join('|'), '1 equation');
 	assert(free.lines.includes('1 image') && free.lines.includes('1 table'), free.lines.join(', '));
 	const off = proOptions(true, { comments: false, revisions: true, equations: false });
 	eq(JSON.stringify(off), JSON.stringify({ comments: false, revisions: true, equations: false }));
@@ -378,7 +396,7 @@ test('README says "not on sale yet" exactly while checkout is closed', () => {
 
 test('README discloses payments, accounts, network use and static cross-links', () => {
 	const r = readFileSync(join(root, 'README.md'), 'utf8');
-	for (const s of ['Optional payments', 'api.polar.sh', 'at most once a day', '/api/region', 'no telemetry', 'More from Smallbench Labs', 'support@formchime.com', 'MIT'])
+	for (const s of ['Optional payments', 'api.polar.sh', 'at most once a day', '/api/region', 'no telemetry', 'More from Smallbench Labs', 'support@formchime.com', 'MIT', 'See Importwise Pro', 'The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.'])
 		assert(r.toLowerCase().includes(s.toLowerCase()), `README is missing "${s}"`);
 	assert(!/gmail\.com/i.test(r), 'no private email');
 	const lic = readFileSync(join(root, 'LICENSE'), 'utf8');
