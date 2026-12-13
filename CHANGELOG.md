@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- The import preview shows See Importwise Pro when the document has comments, tracked changes or equations. It opens Pro settings and does not write the note.
+- After Buy opens checkout, settings say where to paste the license key. The Pro row mentions the four-plugin bundle (US$39).
+
 ## 0.1.2
 
 - Word and Google Docs documents import more reliably: East Asian bold and italic, Google Docs highlights, checklists, merged table columns, heading links and the spaces around a link.

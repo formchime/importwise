@@ -1,15 +1,26 @@
 import { readFileSync } from 'node:fs';
 import { DOMParser } from '@xmldom/xmldom';
-import { App, Menu, TFile, TFolder, createFragment, noticeButtons, notices } from './obsidian-mock';
+import { App, Menu, MockEl, TFile, TFolder, createFragment, noticeButtons, notices, openedModals } from './obsidian-mock';
 import { upgradeCommandShown } from '../src/proScroll';
-import ImportwisePlugin from '../src/main';
+import ImportwisePlugin, { PreviewModal, previewProOfferVisible } from '../src/main';
 import { importDocx } from '../src/core/importDocx';
+import { BuyGate } from '../src/license/buyGate';
+import { CHECKOUT_URL } from '../src/license/checkout';
 
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
 (globalThis as unknown as { window: unknown }).window = { setTimeout, clearTimeout, open: () => {} };
 (globalThis as unknown as { createFragment: typeof createFragment }).createFragment = createFragment;
 const fail = (m: string) => { console.error(`not ok - ${m}`); process.exit(1); };
 const assert = (c: unknown, m: string) => { if (!c) fail(m); };
+const allText = (el: MockEl): string => el.textContent + el.children.map(allText).join('');
+const buttons = (el: MockEl): MockEl[] => {
+	const out: MockEl[] = [];
+	const walk = (n: MockEl) => { if (n.tag === 'button') out.push(n); for (const c of n.children) walk(c); };
+	walk(el);
+	return out;
+};
+const BUNDLE_URL = 'https://formchime.com/obsidian-bundle/';
+const PAID_LINE = 'Paid? Polar emails your license key. Paste it into License key below and press Activate. No email? Check spam or sign in at polar.sh/formchime/portal.';
 
 void (async () => {
 	const app = new App();
@@ -44,6 +55,11 @@ void (async () => {
 	const noticesBefore = notices.length;
 	await plugin.importOne(source);
 	assert(!notices.slice(noticesBefore).some((n) => /Could not import/.test(n)), `importOne failed: ${notices.slice(noticesBefore).join(' | ')}`);
+	const researchPreview = openedModals.at(-1);
+	assert(researchPreview instanceof PreviewModal, 'import opens a preview');
+	const researchOffer = buttons(researchPreview.contentEl).filter((b) => b.textContent === 'See Importwise Pro');
+	assert(researchOffer.length === 1 && !researchOffer[0]!.hasClass('mod-cta'), 'equation fixture shows a normal See Importwise Pro button');
+	assert(/This document has \d+ equations that Pro keeps\./.test(allText(researchPreview.contentEl)), allText(researchPreview.contentEl));
 	// Batch import is Pro-only: free users get a notice, nothing is written. Same feature, once per session.
 	const before = app.vault.files.size;
 	const batchAt = notices.length;
@@ -95,5 +111,118 @@ void (async () => {
 	assert(proPlugin.isPro(), 'fixture is Pro');
 	assert(proUpgrade.checkCallback!(true) === false && proUpgrade.checkCallback!(false) === false, 'upgrade command hidden while Pro');
 	assert(proOpened.length === 0, 'hidden command does not open settings');
+
+	// A document with no comments, revisions or equations has no Pro offer.
+	const loBytes = readFileSync('test/fixtures/libreoffice-notes.docx');
+	const loBuf = loBytes.buffer.slice(loBytes.byteOffset, loBytes.byteOffset + loBytes.byteLength);
+	await plugin.importOne({ name: 'Notes.docx', size: loBytes.byteLength, read: async () => loBuf });
+	const plainPreview = openedModals.at(-1);
+	assert(plainPreview instanceof PreviewModal, 'plain import opens a preview');
+	assert(!buttons(plainPreview.contentEl).some((b) => b.textContent === 'See Importwise Pro'), allText(plainPreview.contentEl));
+	assert(!allText(plainPreview.contentEl).includes('that Pro keeps'), 'no offer line without pro content');
+
+	// 2 comments and 1 equation (no shipped fixture has that exact mix): the offer lists only those, and the click opens Pro settings.
+	const shaped = new PreviewModal(plugin, source, {
+		...doc,
+		result: { ...doc.result, stats: { ...doc.result.stats, comments: 2, revisions: 0, equations: 1 } },
+	}, { comments: false, revisions: false, equations: false });
+	const steps: string[] = [];
+	const origClose = shaped.close.bind(shaped);
+	shaped.close = () => { steps.push('close'); origClose(); };
+	const origOpen = plugin.openProSettings.bind(plugin);
+	plugin.openProSettings = () => { steps.push('settings'); origOpen(); };
+	const filesBeforeOffer = app.vault.files.size;
+	shaped.open();
+	assert(allText(shaped.contentEl).includes('This document has 2 comments and 1 equation that Pro keeps.'), allText(shaped.contentEl));
+	const seePro = buttons(shaped.contentEl).find((b) => b.textContent === 'See Importwise Pro');
+	assert(seePro && !seePro.hasClass('mod-cta'), 'See Importwise Pro is not a call-to-action button');
+	const openedAt = opened.length;
+	seePro.click();
+	assert(steps.join(',') === 'close,settings', `order ${steps.join(',')}`);
+	assert(opened.slice(openedAt).join(',') === 'open,importwise', `settings ${opened.slice(openedAt).join(',')}`);
+	assert(notices.filter((n) => n === 'Your import was not written. Run Importwise again after you activate.').length === 1, 'one kept-preview notice');
+	assert(app.vault.files.size === filesBeforeOffer, 'seeing Pro does not write the note');
+	assert(previewProOfferVisible(true, false, ['2 comments']) === true, 'offer when checkout is open');
+	assert(previewProOfferVisible(false, false, ['2 comments']) === false, 'no offer when checkout is closed');
+	assert(previewProOfferVisible(true, true, ['2 comments', '1 equation']) === false, 'no offer for Pro');
+	assert(previewProOfferVisible(true, false, []) === false, 'no offer without hints');
+
+	const proModals = openedModals.length;
+	await proPlugin.importOne(source);
+	const proPreview = openedModals.at(-1);
+	assert(openedModals.length === proModals + 1 && proPreview instanceof PreviewModal, 'pro import opens a preview');
+	assert(!buttons(proPreview.contentEl).some((b) => b.textContent === 'See Importwise Pro'), 'pro user sees no offer even when the file has equations');
+
+	type RowItem = { name: string; desc?: string; visible?: () => boolean };
+	interface Tab {
+		display(): void;
+		hide(): void;
+		containerEl: MockEl;
+		buyGate: BuyGate | null;
+		getSettingDefinitions(): Array<{ items: RowItem[] }>;
+	}
+	const tab = (plugin as unknown as { settingTab: Tab }).settingTab;
+	const settingRows = () => tab.getSettingDefinitions().flatMap((g) => g.items);
+	const buyRow = () => settingRows().find((r) => r.name === 'Get Importwise Pro');
+	assert(buyRow()?.visible?.() === false, 'buy row hidden while the region is unknown');
+	assert(settingRows().find((r) => r.name === 'Checking region…')?.visible?.() === true, 'region check row while unknown');
+	const settle = async (kind: 'show' | 'hide' | 'error') => {
+		const get = kind === 'error'
+			? async () => ({ status: 500, json: null })
+			: async () => ({ status: 200, json: { blocked: kind === 'hide' } });
+		tab.buyGate = new BuyGate(get);
+		await tab.buyGate.ensure(() => {});
+	};
+	await settle('show');
+	assert(buyRow()?.visible?.() === true, 'buy row visible when the region is allowed');
+	assert(buyRow()?.desc?.includes('US$39') && buyRow()?.desc?.includes('Using more than one FormChime plugin?'), buyRow()?.desc ?? '');
+	await settle('hide');
+	assert(buyRow()?.visible?.() === false, 'buy row hidden when the region is blocked');
+	await settle('error');
+	assert(buyRow()?.visible?.() === false, 'buy row hidden when the region check fails');
+	assert(settingRows().some((r) => r.desc?.includes("Couldn't check your region") && r.visible?.()), 'error note is shown');
+
+	await settle('show');
+	const openedUrls: string[] = [];
+	(window as unknown as { open: (u: string) => void }).open = (u: string) => { openedUrls.push(u); };
+	tab.display();
+	const bundle = tab.containerEl.querySelector('.iw-bundle-link');
+	assert(bundle?.attrs.href === BUNDLE_URL && bundle.textContent === 'US$39 once instead of US$55', `bundle link ${bundle?.attrs.href} ${bundle?.textContent}`);
+	assert(allText(tab.containerEl).includes('US$39'), 'rendered description includes the bundle price');
+	const consentBox = tab.containerEl.querySelector('input');
+	assert(consentBox, 'consent checkbox');
+	bundle.click();
+	assert(openedUrls.join(',') === BUNDLE_URL && consentBox.checked === false, `bundle click opened ${openedUrls.join(',')}`);
+	const buy = buttons(tab.containerEl).find((b) => b.textContent === 'Buy Pro – US$12');
+	assert(buy, 'buy button');
+	buy.click();
+	assert(openedUrls.length === 1 && !tab.containerEl.querySelector('.iw-paid-hint'), 'unchecked Buy does not open checkout or show the paid line');
+	consentBox.checked = true;
+	consentBox.emit('change');
+	buy.click();
+	assert(openedUrls[1] === CHECKOUT_URL, `checkout ${openedUrls.join(',')}`);
+	assert(tab.containerEl.querySelector('.iw-paid-hint')?.textContent === PAID_LINE, tab.containerEl.querySelector('.iw-paid-hint')?.textContent ?? '');
+	const pluginState = plugin as unknown as { data: unknown; settings: unknown };
+	assert(!JSON.stringify(pluginState.data ?? {}).includes('Paid?'), 'paid line is not stored');
+	assert(!JSON.stringify(pluginState.settings).includes('Paid?') && !JSON.stringify(pluginState.settings).includes('obsidian-bundle'), 'settings stay free of promo copy');
+	tab.hide();
+	await settle('show');
+	tab.display();
+	assert(!tab.containerEl.querySelector('.iw-paid-hint'), 'paid line disappears when settings are opened again');
+	assert(tab.containerEl.querySelector('.iw-bundle-link'), 'bundle link is back with the buy row');
+	await settle('hide');
+	tab.display();
+	assert(!allText(tab.containerEl).includes('US$39') && !tab.containerEl.querySelector('.iw-bundle-link'), 'blocked region hides the bundle with the buy row');
+	await settle('error');
+	tab.display();
+	assert(!allText(tab.containerEl).includes('US$39'), 'failed region check hides the bundle');
+	assert(allText(tab.containerEl).includes("Couldn't check your region"), 'failed region check keeps its note');
+	tab.buyGate = new BuyGate(() => new Promise(() => {}));
+	tab.display();
+	assert(allText(tab.containerEl).includes('Checking region') && !allText(tab.containerEl).includes('US$39'), 'unknown region hides the bundle');
+
+	const proTab = (proPlugin as unknown as { settingTab: Tab }).settingTab;
+	proTab.display();
+	assert(!allText(proTab.containerEl).includes('US$39') && !proTab.containerEl.querySelector('.iw-bundle-link'), 'pro users do not see the bundle row');
 	console.log('plugin smoke test passed');
 })().catch((e) => fail(String(e instanceof Error ? e.stack : e)));

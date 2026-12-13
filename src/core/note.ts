@@ -51,7 +51,12 @@ export function buildNote(result: ConvertResult, core: CoreProps, opts: NoteOpti
 	return (opts.addProperties ? frontmatter(core, opts.sourceName) : '') + body;
 }
 
-export interface Summary { lines: string[]; warnings: string[] }
+export interface Summary {
+	lines: string[];
+	warnings: string[];
+	/** Count phrases for comments, tracked changes or equations the free import drops. Empty when Pro already keeps them. */
+	proHints: string[];
+}
 
 const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
@@ -77,5 +82,16 @@ export function summarize(r: ConvertResult, pro: { comments: boolean; revisions:
 	if (s.tocSkipped) w.push('The table of contents was left out. Obsidian\'s Outline view lists the headings.');
 	if (s.textBoxes) w.push(`Text from ${n(s.textBoxes, 'text box', 'text boxes')} was placed as a quote after its paragraph.`);
 	if (s.nestedTables) w.push(`${n(s.nestedTables, 'table inside a table', 'tables inside tables')} became plain text in the cell.`);
-	return { lines, warnings: w };
+	const proHints: string[] = [];
+	if (s.comments && !pro.comments) proHints.push(n(s.comments, 'comment'));
+	if (s.revisions && !pro.revisions) proHints.push(n(s.revisions, 'tracked change'));
+	if (s.equations && !pro.equations) proHints.push(n(s.equations, 'equation'));
+	return { lines, warnings: w, proHints };
+}
+
+/** "2 comments and 1 equation". Only phrases already chosen for `proHints`. */
+export function proKeepsList(hints: readonly string[]): string {
+	if (hints.length <= 1) return hints[0] ?? '';
+	if (hints.length === 2) return `${hints[0]} and ${hints[1]}`;
+	return `${hints.slice(0, -1).join(', ')} and ${hints[hints.length - 1]}`;
 }
