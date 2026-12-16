@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- License activation and validation requests now send the `Polar-Version: 2026-10` header, so they keep using the current Polar API version after Polar switches unversioned requests to 2027-01 on January 11, 2027. No change to license behavior.
+
 ## 0.1.3
 
 - The import preview shows See Importwise Pro when the document has comments, tracked changes or equations. It opens Pro settings and does not write the note.

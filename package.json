@@ -1,6 +1,6 @@
 {
 	"name": "importwise",
-	"version": "0.1.3",
+	"version": "0.1.4",
 	"description": "Import Word .docx files as clean Markdown notes with headings, lists, tables, images, footnotes and links. Nothing is overwritten. Works on desktop and mobile. Optional Pro upgrade.",
 	"scripts": {
 		"build": "tsc --noEmit -p . && node esbuild.config.mjs production",
