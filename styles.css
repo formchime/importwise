@@ -4,6 +4,7 @@
 .importwise-preview .importwise-warnings li { margin-bottom: 4px; }
 .importwise-preview .importwise-pro-offer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--size-4-2); margin: 0 0 var(--size-4-3); }
 .importwise-preview .importwise-pro-offer p { margin: 0; flex: 1 1 14em; font-size: var(--font-ui-small); }
+.importwise-preview .importwise-pro-offer .importwise-preview-next { flex: 1 1 100%; color: var(--text-muted); }
 .importwise-preview .importwise-pro-offer button { flex: none; }
 .importwise-preview-text { margin: var(--size-4-2) 0; }
 .importwise-preview-text summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); }
@@ -12,6 +13,9 @@
 .importwise-file-input { display: none; }
 .importwise-settings .setting-item-description { line-height: 1.45; }
 .notice .importwise-pro-open { display: inline; margin-left: 0.4em; padding: 0; border: 0; background: none; color: var(--text-accent); font: inherit; line-height: inherit; text-decoration: underline; cursor: pointer; }
+.notice .importwise-notice-pro { margin-top: var(--size-4-2); padding-top: var(--size-4-2); border-top: 1px solid var(--background-modifier-border); }
+.notice .importwise-notice-text { margin-top: var(--size-4-1); opacity: 0.85; font-size: var(--font-ui-smaller); }
+.notice .importwise-notice-actions { display: flex; flex-wrap: wrap; gap: var(--size-4-2); margin-top: var(--size-4-2); }
 
 /* Purchase consent block (same layout and contrast fixes as Passagewise) */
 .iw-consent-block { display: flex; flex-direction: column; align-items: flex-start; margin-top: var(--size-4-2); }

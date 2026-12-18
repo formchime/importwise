@@ -17,6 +17,7 @@ import { buildConsentBlock } from './license/consentUi';
 import { obsidianHttpGetJson } from './license/obsidianHttp';
 import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
 import { proConsentIsShown, scrollProSectionIntoView, upgradeCommandShown } from './proScroll';
+import { SEE_PRO_LABEL, importOfferText, renderImportOffer } from './importOffer';
 
 interface Settings {
 	folder: string;
@@ -28,6 +29,8 @@ interface Settings {
 	keepComments: boolean;
 	keepRevisions: boolean;
 	equationsAsLatex: boolean;
+	/** The Pro line in the import notice was turned off with "Don't show again". */
+	importOfferDismissed: boolean;
 	license: LicenseCache;
 }
 
@@ -40,6 +43,7 @@ const DEFAULTS: Settings = {
 	keepComments: true,
 	keepRevisions: true,
 	equationsAsLatex: true,
+	importOfferDismissed: false,
 	license: { ...EMPTY_LICENSE },
 };
 
@@ -48,7 +52,8 @@ const BUNDLE_URL = 'https://formchime.com/obsidian-bundle/';
 const BUNDLE_PRICE = 'US$39 once instead of US$55';
 const GET_PRO_DESC = 'Batch import, comments, tracked changes and LaTeX equations. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan. Using more than one FormChime plugin? All four Pro licenses are US$39 once instead of US$55.';
 const PAID_HINT = 'Paid? Polar emails your license key. Paste it into License key below and press Activate. No email? Check spam or sign in at polar.sh/formchime/portal.';
-const PREVIEW_KEPT_NOTICE = 'Your import was not written. Run Importwise again after you activate.';
+/** Shown in the preview when See Importwise Pro is clicked. The preview stays open so Import still writes the note. */
+const PREVIEW_FINISH_FIRST = 'Finish this import first. After it is written, open Settings → Importwise to get Pro or enter your license key.';
 
 /**
  * The preview offers Pro only when this build can sell it, the user is not on Pro,
@@ -84,6 +89,9 @@ const MORE_PLUGINS = [
 	{ id: 'docxwise', name: 'Docxwise', desc: 'Export notes to clean .docx files without Pandoc.' },
 	{ id: 'passagewise', name: 'Passagewise', desc: 'Import ebook highlights into one note per book, without duplicates.' },
 	{ id: 'streakwise', name: 'Streakwise', desc: 'A habit heatmap and streak tracker for your daily notes.' },
+	{ id: 'binderwise', name: 'Binderwise', desc: 'Import Scrivener projects as folders and notes in binder order.' },
+	{ id: 'sheetwise', name: 'Sheetwise', desc: 'Import Excel and CSV files as Markdown tables or notes with properties.' },
+	{ id: 'mapwise', name: 'Mapwise', desc: 'See a note as a mind map built from its headings and lists.' },
 ];
 
 const httpPost: HttpPost = async (url, body) => {
@@ -160,13 +168,14 @@ export class PreviewModal extends Modal {
 		if (previewProOfferVisible(CHECKOUT_READY, this.plugin.isPro(), sum.proHints)) {
 			const offer = contentEl.createDiv({ cls: 'importwise-pro-offer' });
 			offer.createEl('p', { text: `This document has ${proKeepsList(sum.proHints)} that Pro keeps.` });
-			const seePro = offer.createEl('button', { text: 'See Importwise Pro', attr: { type: 'button' } });
+			const seePro = offer.createEl('button', { text: SEE_PRO_LABEL, attr: { type: 'button' } });
 			seePro.addEventListener('click', () => {
-				// Settings is a modal too, and Obsidian shows one modal at a time, so the preview
-				// closes first. The note has not been written; the notice says to import again.
-				this.close();
-				this.plugin.openProSettings();
-				new Notice(PREVIEW_KEPT_NOTICE);
+				// Settings is a modal too, and Obsidian shows one modal at a time. Stay in this
+				// preview so Import still writes the note, and say where to open Pro afterwards.
+				if (!offer.querySelector('.importwise-preview-next')) {
+					offer.createEl('p', { cls: 'importwise-preview-next', text: PREVIEW_FINISH_FIRST });
+				}
+				contentEl.querySelector<HTMLElement>('.mod-cta')?.focus();
 			});
 		}
 		new Setting(contentEl).setName('Note name').addText((t) => t.setValue(this.noteName).onChange((v) => { this.noteName = v; }));
@@ -187,7 +196,31 @@ export class PreviewModal extends Modal {
 				try {
 					const file = await this.plugin.writeNote(this.source, this.imported, { name: this.noteName, folder: this.folder, addProperties: this.addProperties });
 					this.close();
-					new Notice(`Imported “${this.source.name}” as ${file.basename}.`);
+					const message = `Imported “${this.source.name}” as ${file.basename}.`;
+					const offer = importOfferText({
+						isPro: this.plugin.isPro(),
+						checkoutReady: CHECKOUT_READY,
+						dismissed: this.plugin.settings.importOfferDismissed,
+						shownThisSession: this.plugin.importOfferShown,
+						proHints: summarize(this.imported.result, this.pro).proHints,
+					});
+					if (!offer) {
+						new Notice(message);
+					} else {
+						const fragment = createFragment();
+						fragment.appendText(message);
+						let notice: Notice | undefined;
+						renderImportOffer(fragment, offer, {
+							open: () => { notice?.hide(); this.plugin.openProSettings(); },
+							dismiss: () => {
+								notice?.hide();
+								this.plugin.settings.importOfferDismissed = true;
+								void this.plugin.saveSettings();
+							},
+						});
+						notice = new Notice(fragment, 15000);
+						this.plugin.importOfferShown = true;
+					}
 					if (this.plugin.settings.openAfter) await this.app.workspace.getLeaf(false).openFile(file);
 				} catch (e) {
 					console.error('Importwise: import failed', e);
@@ -211,6 +244,8 @@ export default class ImportwisePlugin extends Plugin {
 	private settingTab!: ImportwiseSettingTab;
 	/** Pro notices already shown this session, keyed by the feature the user tried. Not saved. */
 	private readonly proNoticesShown = new Set<string>();
+	/** Post-import Pro line already shown this session. Not saved. */
+	importOfferShown = false;
 
 	async onload() {
 		await this.loadSettings();
