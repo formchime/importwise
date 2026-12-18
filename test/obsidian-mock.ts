@@ -56,31 +56,8 @@ export class Plugin {
 	async saveData(d: unknown) { this.data = d; }
 }
 export const notices: string[] = [];
+export const noticeTimeouts: Array<number | undefined> = [];
 export const noticeButtons: Array<{ text: string; click: () => void }> = [];
-type FragChild = { text: string; click: () => void };
-export function createFragment() {
-	const children: FragChild[] = [];
-	const frag = {
-		textContent: '',
-		children,
-		appendText(t: string) { frag.textContent += t; },
-		createEl(_tag: string, o?: { text?: string }) {
-			const child: FragChild = { text: o?.text ?? '', click: () => {} };
-			children.push(child);
-			return { addEventListener(ev: string, fn: () => void) { if (ev === 'click') child.click = fn; } };
-		},
-	};
-	return frag;
-}
-export class Notice {
-	constructor(m: string | { textContent?: string; children?: FragChild[] }) {
-		if (typeof m === 'string') { notices.push(m); return; }
-		notices.push(m.textContent ?? '');
-		for (const c of m.children ?? []) if (c.text) noticeButtons.push({ text: c.text, click: () => c.click() });
-	}
-	setMessage(m: string) { notices.push(m); return this; }
-	hide() {}
-}
 /** Enough of Obsidian's HTMLElement helpers to render the preview modal and settings rows in Node. */
 export class MockEl {
 	textContent = '';
@@ -103,11 +80,11 @@ export class MockEl {
 	addEventListener(ev: string, fn: (e: { preventDefault: () => void; stopPropagation: () => void }) => void): void {
 		(this.listeners[ev] ??= []).push(fn);
 	}
-	emit(ev: string): void {
+	async emit(ev: string): Promise<void> {
 		const event = { preventDefault() {}, stopPropagation() {} };
-		for (const fn of this.listeners[ev] ?? []) fn(event);
+		for (const fn of this.listeners[ev] ?? []) await fn(event);
 	}
-	click(): void { this.emit('click'); }
+	click(): Promise<void> { return this.emit('click'); }
 	focus(): void { focusedEl = this; }
 	appendChild(child: MockEl): MockEl {
 		child.detach();
@@ -148,6 +125,29 @@ export class MockEl {
 	querySelector(sel: string): MockEl | null { return this.querySelectorAll(sel)[0] ?? null; }
 }
 export let focusedEl: MockEl | null = null;
+
+/** DocumentFragment stand-in. Obsidian's createFragment() has createEl, createDiv and appendText. */
+export function createFragment(): MockEl { return new MockEl('fragment'); }
+
+function noticeText(el: MockEl): string {
+	let text = el.tag === 'button' ? '' : el.textContent;
+	for (const child of el.children) text += noticeText(child);
+	return text;
+}
+function collectButtons(el: MockEl, out: Array<{ text: string; click: () => void }>): void {
+	if (el.tag === 'button' && el.textContent) out.push({ text: el.textContent, click: () => { void el.click(); } });
+	for (const child of el.children) collectButtons(child, out);
+}
+export class Notice {
+	constructor(m: string | MockEl, timeout?: number) {
+		noticeTimeouts.push(timeout);
+		if (typeof m === 'string') { notices.push(m); return; }
+		notices.push(noticeText(m));
+		collectButtons(m, noticeButtons);
+	}
+	setMessage(m: string) { notices.push(m); return this; }
+	hide() {}
+}
 
 /* Obsidian's Modal has read-only `doc` and `scope`-style members; a subclass field with the same name throws in the real app (found in 0.1.0 QA). */
 export const openedModals: Modal[] = [];

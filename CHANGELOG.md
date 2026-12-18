@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.5
+
+- After a free import of a document that has comments, tracked changes or equations, the "Imported" notice adds one line saying what Importwise Pro (US$12 once) keeps, with See Importwise Pro (opens settings on the Pro section) and Don't show again. At most once per Obsidian session, never when Pro is on, and never again after Don't show again. Nothing is sent anywhere.
+- See Importwise Pro in the import preview no longer closes the preview, so the note is still written when you press Import.
+
 ## 0.1.4
 
 - License activation and validation requests now send the `Polar-Version: 2026-10` header, so they keep using the current Polar API version after Polar switches unversioned requests to 2027-01 on January 11, 2027. No change to license behavior.
