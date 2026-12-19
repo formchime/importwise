@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.6
+
+- The import preview shows the note path that will be written. If that name is taken, it says the numbered name and that nothing is overwritten. After import, the notice has Open note.
+- Document properties can include Word keywords and the day you imported. Drop a .docx onto an open note to import it; turn that off in settings if you want Obsidian to copy the file instead.
+- Importing several documents, or a folder, first shows the list. Pro writes them with Import all, then Open first note. Free users can import the first document from that list. Right-click a folder to include Word documents in subfolders. Pro can set a note-name template with {{name}}, {{title}}, {{author}} and {{date}}.
+
 ## 0.1.5
 
 - After a free import of a document that has comments, tracked changes or equations, the "Imported" notice adds one line saying what Importwise Pro (US$12 once) keeps, with See Importwise Pro (opens settings on the Pro section) and Don't show again. At most once per Obsidian session, never when Pro is on, and never again after Don't show again. Nothing is sent anywhere.

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { DOMParser } from '@xmldom/xmldom';
 import { App, Menu, MockEl, TFile, TFolder, createFragment, focusedEl, noticeButtons, noticeTimeouts, notices, openedModals } from './obsidian-mock';
 import { upgradeCommandShown } from '../src/proScroll';
-import ImportwisePlugin, { PreviewModal, previewProOfferVisible } from '../src/main';
+import ImportwisePlugin, { BatchModal, PreviewModal, previewProOfferVisible } from '../src/main';
 import { importDocx } from '../src/core/importDocx';
 import { BuyGate } from '../src/license/buyGate';
 import { CHECKOUT_URL } from '../src/license/checkout';
@@ -48,6 +48,7 @@ void (async () => {
 	assert(a.path === 'Imported/Word/Research.md' && b.path === 'Imported/Word/Research 1.md', `paths ${a.path} ${b.path}`);
 	const note = (app.vault.getAbstractFileByPath(a.path) as TFile).data as string;
 	assert(note.includes('source: "Research.docx"') && note.includes('$E[X]'), `frontmatter/latex:\n${note.slice(0, 800)}`);
+	assert(/imported: \d{4}-\d{2}-\d{2}/.test(note), `imported day missing:\n${note.slice(0, 400)}`);
 	assert(/!\[\[Research-1\.png(\|[^\]]*)?\]\]/.test(note) && /!\[\[Research-2\.jpg/.test(note), `image links:\n${[...note.matchAll(/!\[\[[^\]]+\]\]/g)].join(', ')}`);
 	assert(!note.includes('\uFDD0'), 'no placeholders left');
 	assert(app.vault.getAbstractFileByPath('attachments/Research-1.png') && app.vault.getAbstractFileByPath('attachments/Research-1 1.png'), 'images unique across imports');
@@ -57,6 +58,7 @@ void (async () => {
 	assert(!notices.slice(noticesBefore).some((n) => /Could not import/.test(n)), `importOne failed: ${notices.slice(noticesBefore).join(' | ')}`);
 	const researchPreview = openedModals.at(-1);
 	assert(researchPreview instanceof PreviewModal, 'import opens a preview');
+	assert(/Will save as .+\.md\./.test(allText(researchPreview.contentEl)), allText(researchPreview.contentEl));
 	const researchOffer = buttons(researchPreview.contentEl).filter((b) => b.textContent === 'See Importwise Pro');
 	assert(researchOffer.length === 1 && !researchOffer[0]!.hasClass('mod-cta'), 'equation fixture shows a normal See Importwise Pro button');
 	assert(/This document has \d+ equations that Pro keeps\./.test(allText(researchPreview.contentEl)), allText(researchPreview.contentEl));
@@ -72,7 +74,12 @@ void (async () => {
 	assert(noticeTimeouts[offerAt] === 15000, `offer timeout ${noticeTimeouts[offerAt]}`);
 	const seeImported = noticeButtons.slice(offerButtonsAt).filter((b) => b.text === 'See Importwise Pro');
 	const dismissImported = noticeButtons.slice(offerButtonsAt).filter((b) => b.text === "Don't show again");
+	const openImported = noticeButtons.slice(offerButtonsAt).filter((b) => b.text === 'Open note');
 	assert(seeImported.length === 1 && dismissImported.length === 1, `offer buttons see=${seeImported.length} dismiss=${dismissImported.length}`);
+	assert(openImported.length === 1, `open note buttons ${openImported.length}`);
+	const openedBeforeJump = app.openedFiles.length;
+	openImported[0]!.click();
+	assert(app.openedFiles.length === openedBeforeJump + 1, 'Open note opens the imported file');
 	assert(plugin.importOfferShown === true, 'shown once this session');
 	opened.length = 0;
 	seeImported[0]!.click();
@@ -105,42 +112,97 @@ void (async () => {
 	await dismissedImport.click();
 	assert(notices[dismissedNotices]?.startsWith('Imported '), notices[dismissedNotices] ?? '');
 	assert(!noticeButtons.slice(dismissedAt).some((b) => b.text === 'See Importwise Pro' || b.text === "Don't show again"), 'dismissed import has no offer');
-	// Batch import is Pro-only: free users get a notice, nothing is written. Same feature, once per session.
+	// Free multi-file workflow: a non-destructive list, nothing written until the first document is imported.
 	const before = app.vault.files.size;
-	const batchAt = notices.length;
-	const buttonsAt = noticeButtons.length;
-	const batch = commands.find((c) => c.id === 'import-docx-batch')!;
-	batch.callback!();
-	batch.callback!();
-	const batchNotices = notices.slice(batchAt).filter((n) => /Importing several documents at once is part of Importwise Pro/.test(n));
-	assert(batchNotices.length === 1, `batch notices ${batchNotices.length}`);
-	assert(batchNotices[0] === 'Importing several documents at once is part of Importwise Pro. Importing one document at a time is free. To buy Pro (US$12 once) or enter your license key, open Settings → Importwise.', batchNotices[0] ?? '');
-	assert(app.vault.files.size === before, 'batch gated');
-	const batchButtons = noticeButtons.slice(buttonsAt).filter((b) => b.text === 'Open Pro settings');
-	assert(batchButtons.length === 1, `batch buttons ${batchButtons.length}`);
-	opened.length = 0;
-	batchButtons[0]!.click();
-	assert(opened.join(',') === 'open,importwise', `notice link opened ${opened.join(',')}`);
-	// A different Pro action is its own notice, still once.
+	const sourceB = { name: 'Notes.docx', size: data.byteLength, read: async () => buf };
+	plugin.handlePickedSources([source, sourceB]);
+	const batchPreview = openedModals.at(-1);
+	assert(batchPreview instanceof BatchModal, 'several files open the batch preview');
+	assert(allText(batchPreview.contentEl).includes('Importing several documents at once is part of Importwise Pro'), allText(batchPreview.contentEl));
+	assert(allText(batchPreview.contentEl).includes('Research.docx') && allText(batchPreview.contentEl).includes('Notes.docx'), allText(batchPreview.contentEl));
+	assert(!buttons(batchPreview.contentEl).some((b) => b.textContent === 'Import all'), 'free batch has no Import all');
+	assert(buttons(batchPreview.contentEl).some((b) => b.textContent === 'Import the first document'), 'free batch can import the first document');
+	assert(app.vault.files.size === before, 'batch preview writes nothing');
+	const seeBatch = buttons(batchPreview.contentEl).find((b) => b.textContent === 'See Importwise Pro');
+	assert(seeBatch, 'free batch offers Pro');
+	seeBatch.click();
+	assert(allText(batchPreview.contentEl).includes('Finish this import first'), allText(batchPreview.contentEl));
+	assert(app.vault.files.size === before, 'seeing Pro from batch writes nothing');
+	batchPreview.close();
+
 	const folder = new TFolder();
+	folder.path = 'Inbox';
 	const child = new TFile();
 	child.extension = 'docx';
-	folder.children = [child];
+	child.path = 'Inbox/a.docx';
+	child.name = 'a.docx';
+	const child2 = new TFile();
+	child2.extension = 'docx';
+	child2.path = 'Inbox/b.docx';
+	child2.name = 'b.docx';
+	folder.children = [child, child2];
+	const nested = new TFolder();
+	nested.path = 'Inbox/Sub';
+	const nestedFile = new TFile();
+	nestedFile.extension = 'docx';
+	nestedFile.path = 'Inbox/Sub/c.docx';
+	nestedFile.name = 'c.docx';
+	nested.children = [nestedFile];
+	folder.children.push(nested);
 	const menu = new Menu();
 	assert(app.fileMenu, 'file menu registered');
 	app.fileMenu!(menu, folder);
 	const folderItem = menu.items.find((i) => i.title === 'Import all Word documents here');
-	assert(folderItem, 'folder item');
-	const folderAt = notices.length;
-	const folderButtonsAt = noticeButtons.length;
+	const nestedItem = menu.items.find((i) => i.title === 'Import Word documents here and in subfolders');
+	assert(folderItem && nestedItem, `folder items ${menu.items.map((i) => i.title).join(',')}`);
 	folderItem!.click();
-	folderItem!.click();
-	const folderNotices = notices.slice(folderAt).filter((n) => /Importing a folder of documents is part of Importwise Pro/.test(n));
-	assert(folderNotices.length === 1, `folder notices ${folderNotices.length}`);
-	assert(noticeButtons.slice(folderButtonsAt).filter((b) => b.text === 'Open Pro settings').length === 1, 'folder link once');
-	assert(app.vault.files.size === before, 'folder gated');
+	const folderPreview = openedModals.at(-1);
+	assert(folderPreview instanceof BatchModal, 'folder import opens the batch preview');
+	assert(allText(folderPreview.contentEl).includes('Inbox/a.docx') && allText(folderPreview.contentEl).includes('Inbox/b.docx'), allText(folderPreview.contentEl));
+	assert(!allText(folderPreview.contentEl).includes('Inbox/Sub/c.docx'), 'top-level folder import leaves subfolders out');
+	assert(app.vault.files.size === before, 'folder preview writes nothing');
+	folderPreview.close();
+	nestedItem!.click();
+	const nestedPreview = openedModals.at(-1);
+	assert(nestedPreview instanceof BatchModal, 'recursive folder import opens the batch preview');
+	assert(allText(nestedPreview.contentEl).includes('Inbox/Sub/c.docx') && allText(nestedPreview.contentEl).includes('including subfolders'), allText(nestedPreview.contentEl));
+	nestedPreview.close();
+
+	assert(app.editorDrop, 'editor drop registered');
+	const dropBuf = buf;
+	let prevented = false;
+	app.editorDrop!({
+		defaultPrevented: false,
+		preventDefault() { prevented = true; this.defaultPrevented = true; },
+		dataTransfer: { files: [{ name: 'Drop.docx', size: data.byteLength, arrayBuffer: async () => dropBuf }] },
+	});
+	assert(prevented, 'docx drop is handled');
+	await new Promise((r) => setTimeout(r, 30));
+	const dropPreview = openedModals.at(-1);
+	assert(dropPreview instanceof PreviewModal, 'dropping one docx opens the single-file preview');
+	dropPreview.close();
+	prevented = false;
+	const mixedBefore = openedModals.length;
+	app.editorDrop!({
+		defaultPrevented: false,
+		preventDefault() { prevented = true; },
+		dataTransfer: { files: [{ name: 'Drop.docx', size: 1, arrayBuffer: async () => dropBuf }, { name: 'photo.png', size: 1, arrayBuffer: async () => dropBuf }] },
+	});
+	assert(!prevented && openedModals.length === mixedBefore, 'mixed drop stays with Obsidian');
+	plugin.settings.dropToImport = false;
+	prevented = false;
+	app.editorDrop!({
+		defaultPrevented: false,
+		preventDefault() { prevented = true; },
+		dataTransfer: { files: [{ name: 'Drop.docx', size: data.byteLength, arrayBuffer: async () => dropBuf }] },
+	});
+	assert(!prevented, 'drop setting off leaves the file with Obsidian');
+	plugin.settings.dropToImport = true;
+
 	await plugin.importMany([source], 'Batch');
 	assert(app.vault.getAbstractFileByPath('Batch/Research.md'), 'importMany writes notes');
+	const batchNoticeAt = noticeButtons.length;
+	assert(noticeButtons.slice(batchNoticeAt - 1).some((b) => b.text === 'Open first note') || noticeButtons.some((b) => b.text === 'Open first note'), 'batch notice can open the first note');
 	// Pro already on: the upgrade command is not listed, and running it does not open settings.
 	const proApp = new App();
 	const proOpened: string[] = [];
@@ -154,6 +216,20 @@ void (async () => {
 	await proPlugin.onload();
 	const proUpgrade = (proPlugin as unknown as { commands: Array<{ id: string; checkCallback?: (checking: boolean) => boolean }> }).commands.find((c) => c.id === 'upgrade-or-enter-license')!;
 	assert(proPlugin.isPro(), 'fixture is Pro');
+	proPlugin.settings.nameTemplate = '{{date}} {{title}}';
+	const titled = proPlugin.noteNameFor(source, doc);
+	assert(titled.includes('Decision Making Under Uncertainty') || titled.includes(proPlugin.today()), `pro template name ${titled}`);
+	assert(plugin.noteNameFor(source, doc) === 'Research', `free name stays the file name, got ${plugin.noteNameFor(source, doc)}`);
+	assert(titled.startsWith(proPlugin.today()) && titled.includes('Decision Making Under Uncertainty'), `pro template name ${titled}`);
+	const proSourceB = { name: 'Second.docx', size: data.byteLength, read: async () => buf };
+	proPlugin.openBatch([source, proSourceB], 'ProBatch', false);
+	const proBatch = openedModals.at(-1);
+	assert(proBatch instanceof BatchModal, 'pro batch opens the list');
+	assert(buttons(proBatch.contentEl).some((b) => b.textContent === 'Import all'), 'pro batch can import all');
+	assert(!allText(proBatch.contentEl).includes('Importing several documents at once is part of Importwise Pro'), 'pro batch has no free gate');
+	const importAll = buttons(proBatch.contentEl).find((b) => b.textContent === 'Import all');
+	await importAll!.click();
+	assert(proApp.vault.getFiles().some((f) => f.path.startsWith('ProBatch/') && f.extension === 'md'), 'Import all writes notes');
 	assert(proUpgrade.checkCallback!(true) === false && proUpgrade.checkCallback!(false) === false, 'upgrade command hidden while Pro');
 	assert(proOpened.length === 0, 'hidden command does not open settings');
 
@@ -222,6 +298,9 @@ void (async () => {
 	for (const name of ['Docxwise', 'Passagewise', 'Streakwise', 'Binderwise', 'Sheetwise', 'Mapwise']) {
 		assert(settingRows().some((r) => r.name === name), `missing plugin link ${name}`);
 	}
+	assert(settingRows().some((r) => r.name === 'Import Word files dropped onto a note'), 'drop setting');
+	assert(settingRows().some((r) => r.name === 'Note name template'), 'template setting listed');
+	assert(settingRows().find((r) => r.name === 'Note name template')?.visible?.() === false, 'template hidden without Pro');
 	const buyRow = () => settingRows().find((r) => r.name === 'Get Importwise Pro');
 	assert(buyRow()?.visible?.() === false, 'buy row hidden while the region is unknown');
 	assert(settingRows().find((r) => r.name === 'Checking region…')?.visible?.() === true, 'region check row while unknown');

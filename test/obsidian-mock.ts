@@ -33,15 +33,18 @@ export class App {
 	vault = new Vault();
 	fileManager = new FileManager(this.vault);
 	fileMenu: ((menu: Menu, file: TAbstractFile) => void) | null = null;
+	editorDrop: ((evt: { defaultPrevented: boolean; preventDefault: () => void; dataTransfer: { files: Array<{ name: string; size: number; arrayBuffer: () => Promise<ArrayBuffer> }> } | null }) => void) | null = null;
 	setting: { open: () => void; openTabById: (id: string) => void } | null = null;
+	openedFiles: TFile[] = [];
 	workspace = {
-		on: (name: string, cb: (menu: Menu, file: TAbstractFile) => void) => {
-			if (name === 'file-menu') this.fileMenu = cb;
+		on: (name: string, cb: (...args: never[]) => void) => {
+			if (name === 'file-menu') this.fileMenu = cb as (menu: Menu, file: TAbstractFile) => void;
+			if (name === 'editor-drop') this.editorDrop = cb as App['editorDrop'];
 			return {};
 		},
 		onLayoutReady: () => {},
 		getActiveFile: () => null as TFile | null,
-		getLeaf: () => ({ openFile: async () => {} }),
+		getLeaf: () => ({ openFile: async (f: TFile) => { this.openedFiles.push(f); } }),
 	};
 }
 export class Plugin {
@@ -77,6 +80,7 @@ export class MockEl {
 	removeAttribute(k: string): void { delete this.attrs[k]; }
 	appendText(t: string): void { this.textContent += t; }
 	empty(): void { this.textContent = ''; this.children = []; }
+	setText(t: string): this { this.textContent = t; return this; }
 	addEventListener(ev: string, fn: (e: { preventDefault: () => void; stopPropagation: () => void }) => void): void {
 		(this.listeners[ev] ??= []).push(fn);
 	}

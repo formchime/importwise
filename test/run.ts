@@ -7,6 +7,11 @@ import { escapeText } from '../src/core/inline';
 import { ommlToLatex, ommlPlainText } from '../src/core/math';
 import { formatUrl, IMG_RE } from '../src/core/convert';
 import { baseName, buildNote, frontmatter, proKeepsList, resolveMedia, safeName, summarize, uniquePath } from '../src/core/note';
+import {
+	batchSummaryText, collectDocxPaths, destinationFor, destinationText, importedDay, importedNoticeText,
+	nameFromTemplate, nameVars, shouldInterceptDrop,
+} from '../src/core/workflow';
+import { OPEN_FIRST_NOTE_LABEL, OPEN_NOTE_LABEL, renderOpenFirstNote, renderOpenNote } from '../src/importedNotice';
 import { XmlParser } from '../src/core/xml';
 import { CHECKOUT_READY, CHECKOUT_URL, checkRegion } from '../src/license/checkout';
 import { proConsentIsShown, scrollProSectionIntoView, upgradeCommandShown } from '../src/proScroll';
@@ -140,6 +145,7 @@ test('python-docx: document properties become frontmatter', () => {
 	const note = buildNote(doc.result, doc.core, { addProperties: true, sourceName: 'Report.docx' }, () => '![[image-1.png]]');
 	assert(note.startsWith('---\ntitle: "Quarterly Report"\nauthor: "Test Author"\n'), note.slice(0, 120));
 	has(note, 'source: "Report.docx"\n---\n\n# Quarterly Report');
+	has(note, 'created: 2013-12-23');
 	has(note, '![[image-1.png]]');
 	lacks(note, '\uFDD0');
 	const bare = buildNote(doc.result, doc.core, { addProperties: false, sourceName: 'x.docx' }, () => '');
@@ -183,8 +189,8 @@ test('Word export: full Markdown, including merged cells, page breaks, CJK and l
 	lacks(result.body, 'Check the total against the ledger');
 	has(result.body, 'The \u201cquoted\u201d total isn\u2019t final \u2014 see the notes\u2026');
 	has(result.body, '**\u7c97\u9ad4**');
-	const note = buildNote(result, core, { addProperties: true, sourceName: 'Quarterly update.docx' }, (id) => `{{IMG:${id}}}`);
-	assert(note.startsWith('---\ntitle: "Quarterly update"\nauthor: "FormChime"\ncreated: 2026-06-01\nmodified: 2026-06-02\nsubject: "Fixture"\nsource: "Quarterly update.docx"\n---\n\n'), note.slice(0, 220));
+	const note = buildNote(result, core, { addProperties: true, sourceName: 'Quarterly update.docx', imported: '2026-12-19' }, (id) => `{{IMG:${id}}}`);
+	assert(note.startsWith('---\ntitle: "Quarterly update"\nauthor: "FormChime"\ncreated: 2026-06-01\nmodified: 2026-06-02\nsubject: "Fixture"\nimported: 2026-12-19\nsource: "Quarterly update.docx"\n---\n\n'), note.slice(0, 260));
 });
 
 test('Word export Pro: comments and tracked changes become CriticMarkup', () => {
@@ -217,8 +223,8 @@ test('Google Docs export: full Markdown, including numbering.xml lists, shading 
 	lacks(result.body, 'CONFIDENTIAL');
 	lacks(result.body, 'Monday works');
 	lacks(result.body, '\u25CF');
-	const note = buildNote(result, core, { addProperties: true, sourceName: 'Meeting notes.docx' }, () => '');
-	assert(note.startsWith('---\ntitle: "Meeting notes"\nauthor: "FormChime"\ncreated: 2026-06-01\nmodified: 2026-06-02\nsubject: "Fixture"\nsource: "Meeting notes.docx"\n---\n\n'), note.slice(0, 220));
+	const note = buildNote(result, core, { addProperties: true, sourceName: 'Meeting notes.docx', imported: '2026-12-19' }, () => '');
+	assert(note.startsWith('---\ntitle: "Meeting notes"\nauthor: "FormChime"\ncreated: 2026-06-01\nmodified: 2026-06-02\nsubject: "Fixture"\nimported: 2026-12-19\nsource: "Meeting notes.docx"\n---\n\n'), note.slice(0, 260));
 });
 
 test('Google Docs export Pro: suggestion and comment markup', () => {
@@ -309,6 +315,86 @@ test('Frontmatter writes only the fields Word has, quoted', () => {
 	eq(fm, '---\ntitle: "A \\"quoted\\" title"\ncreated: 2026-12-01\nsource: "f.docx"\n---\n\n');
 	eq(resolveMedia('x \uFDD0IMG3\uFDD0 y', (id) => `[${id}]`), 'x [3] y');
 	IMG_RE.lastIndex = 0;
+});
+
+test('Frontmatter adds keywords and the imported day when they are present', () => {
+	const fm = frontmatter({ title: '', author: '', created: '', modified: '', subject: '', keywords: 'alpha, beta' }, 'f.docx', '2026-12-19');
+	eq(fm, '---\nkeywords: "alpha, beta"\nimported: 2026-12-19\nsource: "f.docx"\n---\n\n');
+	const bare = buildNote({ body: 'Hi\n', media: [], stats: {} as never, title: '', headings: [] }, { title: '', author: '', created: '', modified: '', subject: '', keywords: 'x' }, { addProperties: false, sourceName: 'f.docx', imported: '2026-12-19' }, () => '');
+	eq(bare, 'Hi\n');
+});
+
+test('Destination preview uses the same numbered name writeNote would create', () => {
+	eq(importedDay(new Date(2026, 11, 19)), '2026-12-19');
+	const taken = new Set(['Docs/Report.md']);
+	const dest = destinationFor('Docs', 'Report', (p) => taken.has(p));
+	eq(dest.path, 'Docs/Report 1.md');
+	eq(dest.taken, 'Docs/Report.md');
+	eq(destinationText(dest), 'Docs/Report.md already exists. The new note will be saved as Docs/Report 1.md. Nothing is overwritten.');
+	eq(importedNoticeText('Report.docx', dest, 'Report 1'), 'Imported “Report.docx” as Report 1. Docs/Report.md already existed, so nothing was overwritten.');
+	const free = destinationFor('', 'New', () => false);
+	eq(free.path, 'New.md');
+	eq(free.taken, null);
+	eq(destinationText(free), 'Will save as New.md.');
+	eq(importedNoticeText('New.docx', free, 'New'), 'Imported “New.docx” as New.');
+});
+
+test('Drop intercepts only when every file is a .docx', () => {
+	eq(shouldInterceptDrop(['Report.docx']), true);
+	eq(shouldInterceptDrop(['A.docx', 'B.DOCX']), true);
+	eq(shouldInterceptDrop(['Report.docx', 'notes.md']), false);
+	eq(shouldInterceptDrop(['photo.png']), false);
+	eq(shouldInterceptDrop([]), false);
+});
+
+test('Filename template fills Pro placeholders and stays on the file name when Pro is off', () => {
+	const vars = nameVars('Q3 Plan.docx', 'Quarterly Plan', 'Ada', '2026-12-19');
+	eq(nameFromTemplate('{{name}}', vars, true), 'Q3 Plan');
+	eq(nameFromTemplate('{{date}} {{title}}', vars, true), '2026-12-19 Quarterly Plan');
+	eq(nameFromTemplate('{{author}} - {{name}}', vars, true), 'Ada - Q3 Plan');
+	eq(nameFromTemplate('{{date}} {{title}}', vars, false), 'Q3 Plan');
+	eq(nameFromTemplate('{{unknown}}', vars, true), 'Q3 Plan');
+	eq(nameFromTemplate('{{title}}', nameVars('Draft.docx', '', '', '2026-12-19'), true), 'Draft');
+	eq(nameFromTemplate('{{title}}', nameVars('A:B.docx', 'Q3: Plan', '', '2026-12-19'), true), 'Q3 Plan');
+});
+
+test('Folder walk collects Word documents, optionally in subfolders', () => {
+	const tree = {
+		files: [{ path: 'Inbox/a.docx', extension: 'docx' }, { path: 'Inbox/readme.md', extension: 'md' }],
+		folders: [{
+			files: [{ path: 'Inbox/Sub/b.DOCX', extension: 'DOCX' }],
+			folders: [],
+		}],
+	};
+	eq(collectDocxPaths(tree, false).join('|'), 'Inbox/a.docx');
+	eq(collectDocxPaths(tree, true).join('|'), 'Inbox/a.docx|Inbox/Sub/b.DOCX');
+	eq(batchSummaryText(2, 3, 'Inbox', ['c.docx (damaged)']), 'Imported 2 of 3 documents in Inbox.\nNot imported: c.docx (damaged)');
+	eq(batchSummaryText(1, 1, '', []), 'Imported 1 of 1 documents.');
+});
+
+test('Open-note notice buttons call through and keep type=button', () => {
+	class El {
+		children: El[] = []; text = ''; attrs: Record<string, string> = {}; tag = 'div'; cls = '';
+		private l: Array<() => void> = [];
+		createEl(tag: string, o?: { cls?: string; text?: string; attr?: Record<string, string> }): El {
+			const n = new El(); n.tag = tag; n.cls = o?.cls ?? ''; n.text = o?.text ?? ''; n.attrs = { ...(o?.attr ?? {}) }; this.children.push(n); return n;
+		}
+		addEventListener(_t: 'click', fn: () => void): void { this.l.push(fn); }
+		click(): void { for (const f of this.l) f(); }
+	}
+	const root = new El();
+	let opened = 0;
+	renderOpenNote(root, () => { opened++; });
+	eq(root.children[0]?.text, OPEN_NOTE_LABEL);
+	eq(root.children[0]?.attrs.type, 'button');
+	root.children[0]?.click();
+	eq(opened, 1);
+	const batch = new El();
+	let first = 0;
+	renderOpenFirstNote(batch, () => { first++; });
+	eq(batch.children[0]?.text, OPEN_FIRST_NOTE_LABEL);
+	batch.children[0]?.click();
+	eq(first, 1);
 });
 
 test('Import summary: free mode says what Pro would keep; Pro mode says what was kept', () => {

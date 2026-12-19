@@ -27,16 +27,18 @@ export function uniquePath(folder: string, name: string, exists: (p: string) => 
 const yaml = (v: string) => JSON.stringify(v);
 const day = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.exec(iso)?.[0] ?? '');
 
-export interface NoteOptions { addProperties: boolean; sourceName: string }
+export interface NoteOptions { addProperties: boolean; sourceName: string; imported?: string }
 
 /** Frontmatter from Word's document properties. Only fields that have a value are written. */
-export function frontmatter(core: CoreProps, sourceName: string): string {
+export function frontmatter(core: CoreProps, sourceName: string, imported?: string): string {
 	const rows: string[] = [];
 	if (core.title) rows.push(`title: ${yaml(core.title)}`);
 	if (core.author) rows.push(`author: ${yaml(core.author)}`);
 	if (day(core.created)) rows.push(`created: ${day(core.created)}`);
 	if (day(core.modified)) rows.push(`modified: ${day(core.modified)}`);
 	if (core.subject) rows.push(`subject: ${yaml(core.subject)}`);
+	if (core.keywords) rows.push(`keywords: ${yaml(core.keywords)}`);
+	if (imported) rows.push(`imported: ${imported}`);
 	rows.push(`source: ${yaml(sourceName)}`);
 	return `---\n${rows.join('\n')}\n---\n\n`;
 }
@@ -48,7 +50,7 @@ export function resolveMedia(body: string, link: (id: number) => string): string
 
 export function buildNote(result: ConvertResult, core: CoreProps, opts: NoteOptions, link: (id: number) => string): string {
 	const body = resolveMedia(result.body, link);
-	return (opts.addProperties ? frontmatter(core, opts.sourceName) : '') + body;
+	return (opts.addProperties ? frontmatter(core, opts.sourceName, opts.imported) : '') + body;
 }
 
 export interface Summary {
