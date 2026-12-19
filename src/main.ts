@@ -4,6 +4,12 @@ import {
 } from 'obsidian';
 import { importDocx, ImportedDoc, isDocxName, ProFeatures, proOptions } from './core/importDocx';
 import { baseName, buildNote, proKeepsList, resolveMedia, safeName, summarize, uniquePath } from './core/note';
+import {
+	BATCH_FREE_LINE, IMPORT_ALL_LABEL, IMPORT_FIRST_LABEL,
+	batchSummaryText, collectDocxPaths, destinationFor, destinationText, importedDay, importedNoticeText,
+	nameFromTemplate, nameVars, shouldInterceptDrop, FolderWalk,
+} from './core/workflow';
+import { renderOpenFirstNote, renderOpenNote } from './importedNotice';
 import { MediaFile } from './core/convert';
 import { XmlParser } from './core/xml';
 import { DocxOpenError } from './core/zip';
@@ -29,6 +35,10 @@ interface Settings {
 	keepComments: boolean;
 	keepRevisions: boolean;
 	equationsAsLatex: boolean;
+	/** Drop a .docx onto an open note to import it. Off: Obsidian copies the file into the vault. */
+	dropToImport: boolean;
+	/** Pro: {{name}}, {{title}}, {{author}}, {{date}}. Free imports always use the file name. */
+	nameTemplate: string;
 	/** The Pro line in the import notice was turned off with "Don't show again". */
 	importOfferDismissed: boolean;
 	license: LicenseCache;
@@ -43,6 +53,8 @@ const DEFAULTS: Settings = {
 	keepComments: true,
 	keepRevisions: true,
 	equationsAsLatex: true,
+	dropToImport: true,
+	nameTemplate: '{{name}}',
 	importOfferDismissed: false,
 	license: { ...EMPTY_LICENSE },
 };
@@ -50,7 +62,7 @@ const DEFAULTS: Settings = {
 /** Static sentence on the Get Pro row. The price phrase links to the bundle page; nothing is fetched. */
 const BUNDLE_URL = 'https://formchime.com/obsidian-bundle/';
 const BUNDLE_PRICE = 'US$39 once instead of US$55';
-const GET_PRO_DESC = 'Batch import, comments, tracked changes and LaTeX equations. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan. Using more than one FormChime plugin? All four Pro licenses are US$39 once instead of US$55.';
+const GET_PRO_DESC = 'Batch import, comments, tracked changes, LaTeX equations and a note-name template. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan. Using more than one FormChime plugin? All four Pro licenses are US$39 once instead of US$55.';
 const PAID_HINT = 'Paid? Polar emails your license key. Paste it into License key below and press Activate. No email? Check spam or sign in at polar.sh/formchime/portal.';
 /** Shown in the preview when See Importwise Pro is clicked. The preview stays open so Import still writes the note. */
 const PREVIEW_FINISH_FIRST = 'Finish this import first. After it is written, open Settings → Importwise to get Pro or enter your license key.';
@@ -150,9 +162,13 @@ export class PreviewModal extends Modal {
 
 	constructor(private plugin: ImportwisePlugin, private source: Source, private imported: ImportedDoc, private pro: ProFeatures) {
 		super(plugin.app);
-		this.noteName = safeName(baseName(source.name));
+		this.noteName = plugin.noteNameFor(source, imported);
 		this.folder = plugin.settings.folder;
 		this.addProperties = plugin.settings.addProperties;
+	}
+
+	private destination() {
+		return destinationFor(this.folder, this.noteName, (p) => this.plugin.pathExists(p));
 	}
 
 	onOpen(): void {
@@ -178,10 +194,12 @@ export class PreviewModal extends Modal {
 				contentEl.querySelector<HTMLElement>('.mod-cta')?.focus();
 			});
 		}
-		new Setting(contentEl).setName('Note name').addText((t) => t.setValue(this.noteName).onChange((v) => { this.noteName = v; }));
+		const destEl = contentEl.createEl('p', { cls: 'importwise-destination', text: destinationText(this.destination()) });
+		const refreshDest = () => { destEl.setText(destinationText(this.destination())); };
+		new Setting(contentEl).setName('Note name').addText((t) => t.setValue(this.noteName).onChange((v) => { this.noteName = v; refreshDest(); }));
 		new Setting(contentEl).setName('Folder').setDesc('Leave empty for the vault root. Images go where your attachment setting says.')
-			.addText((t) => t.setPlaceholder('Vault root').setValue(this.folder).onChange((v) => { this.folder = v.trim(); }));
-		new Setting(contentEl).setName('Add document properties').setDesc('Title, author and dates from Word, as note properties.')
+			.addText((t) => t.setPlaceholder('Vault root').setValue(this.folder).onChange((v) => { this.folder = v.trim(); refreshDest(); }));
+		new Setting(contentEl).setName('Add document properties').setDesc('Title, author, dates, keywords and the day you imported, as note properties.')
 			.addToggle((t) => t.setValue(this.addProperties).onChange((v) => { this.addProperties = v; }));
 		const preview = contentEl.createEl('details', { cls: 'importwise-preview-text' });
 		preview.createEl('summary', { text: 'Preview the Markdown' });
@@ -194,9 +212,10 @@ export class PreviewModal extends Modal {
 				this.importing = true;
 				b.setDisabled(true);
 				try {
+					const dest = this.destination();
 					const file = await this.plugin.writeNote(this.source, this.imported, { name: this.noteName, folder: this.folder, addProperties: this.addProperties });
 					this.close();
-					const message = `Imported “${this.source.name}” as ${file.basename}.`;
+					const message = importedNoticeText(this.source.name, dest, file.basename);
 					const offer = importOfferText({
 						isPro: this.plugin.isPro(),
 						checkoutReady: CHECKOUT_READY,
@@ -204,12 +223,11 @@ export class PreviewModal extends Modal {
 						shownThisSession: this.plugin.importOfferShown,
 						proHints: summarize(this.imported.result, this.pro).proHints,
 					});
-					if (!offer) {
-						new Notice(message);
-					} else {
-						const fragment = createFragment();
-						fragment.appendText(message);
-						let notice: Notice | undefined;
+					const fragment = createFragment();
+					fragment.appendText(message);
+					let notice: Notice | undefined;
+					renderOpenNote(fragment, () => { notice?.hide(); void this.app.workspace.getLeaf(false).openFile(file); });
+					if (offer) {
 						renderImportOffer(fragment, offer, {
 							open: () => { notice?.hide(); this.plugin.openProSettings(); },
 							dismiss: () => {
@@ -218,9 +236,9 @@ export class PreviewModal extends Modal {
 								void this.plugin.saveSettings();
 							},
 						});
-						notice = new Notice(fragment, 15000);
 						this.plugin.importOfferShown = true;
 					}
+					notice = new Notice(fragment, offer ? 15000 : 10000);
 					if (this.plugin.settings.openAfter) await this.app.workspace.getLeaf(false).openFile(file);
 				} catch (e) {
 					console.error('Importwise: import failed', e);
@@ -234,6 +252,73 @@ export class PreviewModal extends Modal {
 	onClose(): void { this.contentEl.empty(); }
 }
 
+interface BatchItem { source: Source; label: string }
+
+/**
+ * Lists the documents a batch would import. Pro writes them after Import all.
+ * Free users see the same list, can import the first document, and nothing else is written.
+ */
+export class BatchModal extends Modal {
+	private importing = false;
+
+	constructor(private plugin: ImportwisePlugin, private items: BatchItem[], private folder: string, private recursive: boolean) {
+		super(plugin.app);
+	}
+
+	onOpen(): void {
+		const { contentEl } = this;
+		const pro = this.plugin.isPro();
+		this.setTitle(pro ? `Import ${this.items.length} Word documents` : 'Several Word documents');
+		contentEl.addClass('importwise-preview');
+		contentEl.addClass('importwise-batch');
+		const where = this.folder ? this.folder : 'the vault root';
+		contentEl.createEl('p', {
+			cls: 'importwise-stats',
+			text: `${this.items.length} document${this.items.length === 1 ? '' : 's'} → ${where}${this.recursive ? ', including subfolders' : ''}. Nothing is overwritten.`,
+		});
+		const list = contentEl.createEl('ul', { cls: 'importwise-batch-list' });
+		for (const item of this.items) list.createEl('li', { text: item.label });
+		if (!pro) {
+			contentEl.createEl('p', { cls: 'importwise-batch-free', text: BATCH_FREE_LINE });
+			if (CHECKOUT_READY) {
+				const seePro = contentEl.createEl('button', { text: SEE_PRO_LABEL, attr: { type: 'button' } });
+				seePro.addEventListener('click', () => {
+					if (!contentEl.querySelector('.importwise-preview-next')) {
+						contentEl.createEl('p', { cls: 'importwise-preview-next', text: PREVIEW_FINISH_FIRST });
+					}
+				});
+			}
+		}
+		const buttons = new Setting(contentEl)
+			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()));
+		if (!pro && this.items[0]) {
+			buttons.addButton((b) => b.setButtonText(IMPORT_FIRST_LABEL).setCta().onClick(() => {
+				const first = this.items[0].source;
+				this.close();
+				void this.plugin.importOne(first);
+			}));
+		}
+		if (pro) {
+			buttons.addButton((b: ButtonComponent) => b.setButtonText(IMPORT_ALL_LABEL).setCta().onClick(async () => {
+				if (this.importing) return;
+				this.importing = true;
+				b.setDisabled(true);
+				try {
+					this.close();
+					await this.plugin.importMany(this.items.map((i) => i.source), this.folder);
+				} catch (e) {
+					console.error('Importwise: batch import failed', e);
+					new Notice(`Could not import these documents: ${(e as Error).message || String(e)}`, 10000);
+					this.importing = false;
+					b.setDisabled(false);
+				}
+			}));
+		}
+	}
+
+	onClose(): void { this.contentEl.empty(); }
+}
+
 export default class ImportwisePlugin extends Plugin {
 	settings!: Settings;
 	license!: LicenseManager;
@@ -242,8 +327,6 @@ export default class ImportwisePlugin extends Plugin {
 	deviceLabel = '';
 	private busy = false;
 	private settingTab!: ImportwiseSettingTab;
-	/** Pro notices already shown this session, keyed by the feature the user tried. Not saved. */
-	private readonly proNoticesShown = new Set<string>();
 	/** Post-import Pro line already shown this session. Not saved. */
 	importOfferShown = false;
 
@@ -263,10 +346,7 @@ export default class ImportwisePlugin extends Plugin {
 		this.addCommand({
 			id: 'import-docx-batch',
 			name: 'Import several Word documents (Pro)',
-			callback: () => {
-				if (!this.isPro()) { this.proNotice('Importing several documents at once'); return; }
-				this.pickDeviceFiles(true);
-			},
+			callback: () => { this.pickDeviceFiles(true); },
 		});
 		this.addCommand({
 			id: 'import-current-docx',
@@ -290,13 +370,27 @@ export default class ImportwisePlugin extends Plugin {
 		this.registerEvent(this.app.workspace.on('file-menu', (menu: Menu, file: TAbstractFile) => {
 			if (file instanceof TFile && file.extension.toLowerCase() === 'docx') {
 				menu.addItem((item) => item.setTitle('Import as note').setIcon('file-input').onClick(() => void this.importOne(this.vaultSource(file))));
-			} else if (file instanceof TFolder && file.children.some((c) => c instanceof TFile && c.extension.toLowerCase() === 'docx')) {
-				menu.addItem((item) => item.setTitle('Import all Word documents here').setIcon('file-input').onClick(() => {
-					if (!this.isPro()) { this.proNotice('Importing a folder of documents'); return; }
-					const files = file.children.filter((c): c is TFile => c instanceof TFile && c.extension.toLowerCase() === 'docx');
-					void this.importMany(files.map((f) => this.vaultSource(f)), file.path);
-				}));
+			} else if (file instanceof TFolder) {
+				const here = this.docxInFolder(file, false);
+				const nested = this.docxInFolder(file, true);
+				if (here.length) {
+					menu.addItem((item) => item.setTitle('Import all Word documents here').setIcon('file-input').onClick(() => {
+						this.openBatch(here.map((f) => this.vaultSource(f)), file.path, false);
+					}));
+				}
+				if (nested.length > here.length) {
+					menu.addItem((item) => item.setTitle('Import Word documents here and in subfolders').setIcon('file-input').onClick(() => {
+						this.openBatch(nested.map((f) => this.vaultSource(f)), file.path, true);
+					}));
+				}
 			}
+		}));
+		this.registerEvent(this.app.workspace.on('editor-drop', (evt: DragEvent) => {
+			if (evt.defaultPrevented || !this.settings.dropToImport) return;
+			const files = Array.from(evt.dataTransfer?.files ?? []);
+			if (!shouldInterceptDrop(files.map((f) => f.name))) return;
+			evt.preventDefault();
+			this.handlePickedSources(files.map((f): Source => ({ name: f.name, size: f.size, read: () => f.arrayBuffer() })));
 		}));
 		this.settingTab = new ImportwiseSettingTab(this.app, this);
 		this.addSettingTab(this.settingTab);
@@ -321,22 +415,6 @@ export default class ImportwisePlugin extends Plugin {
 		this.settingTab.scheduleScrollToPro();
 	}
 
-	private proNotice(what: string) {
-		if (this.proNoticesShown.has(what)) return;
-		this.proNoticesShown.add(what);
-		const how = CHECKOUT_READY ? 'To buy Pro (US$12 once) or enter your license key, open Settings → Importwise.' : 'Pro is not on sale yet.';
-		const message = `${what} is part of Importwise Pro. Importing one document at a time is free. ${how}`;
-		const fragment = createFragment();
-		fragment.appendText(message);
-		const open = fragment.createEl('button', { cls: 'importwise-pro-open', text: 'Open Pro settings', attr: { type: 'button' } });
-		let notice: Notice | undefined;
-		open.addEventListener('click', () => {
-			notice?.hide();
-			this.openProSettings();
-		});
-		notice = new Notice(fragment, 10000);
-	}
-
 	private proFeatures(): ProFeatures {
 		const s = this.settings;
 		return proOptions(this.isPro(), { comments: s.keepComments, revisions: s.keepRevisions, equations: s.equationsAsLatex });
@@ -344,6 +422,59 @@ export default class ImportwisePlugin extends Plugin {
 
 	private vaultSource(file: TFile): Source {
 		return { name: file.name, size: file.stat.size, read: () => this.app.vault.readBinary(file), vaultPath: file.path };
+	}
+
+	pathExists(path: string): boolean {
+		return !!this.app.vault.getAbstractFileByPath(normalizePath(path));
+	}
+
+	today(): string { return importedDay(new Date()); }
+
+	noteNameFor(source: Source, doc: ImportedDoc): string {
+		return nameFromTemplate(
+			this.settings.nameTemplate,
+			nameVars(source.name, doc.result.title || doc.core.title, doc.core.author, this.today()),
+			this.isPro(),
+		);
+	}
+
+	handlePickedSources(sources: Source[]): void {
+		if (!sources.length) return;
+		if (sources.length === 1) void this.importOne(sources[0]);
+		else this.openBatch(sources, this.settings.folder, false);
+	}
+
+	openBatch(sources: Source[], folder: string, recursive: boolean): void {
+		const items = sources.filter((s) => isDocxName(s.name)).map((source) => ({
+			source,
+			label: source.vaultPath ?? source.name,
+		}));
+		if (!items.length) { new Notice('No Word documents to import.'); return; }
+		if (items.length === 1) { void this.importOne(items[0].source); return; }
+		new BatchModal(this, items, folder, recursive).open();
+	}
+
+	private folderWalk(folder: TFolder): FolderWalk {
+		const files: FolderWalk['files'] = [];
+		const folders: FolderWalk[] = [];
+		for (const child of folder.children) {
+			if (child instanceof TFile) files.push({ path: child.path, extension: child.extension });
+			else if (child instanceof TFolder) folders.push(this.folderWalk(child));
+		}
+		return { files, folders };
+	}
+
+	private docxInFolder(folder: TFolder, recursive: boolean): TFile[] {
+		const paths = new Set(collectDocxPaths(this.folderWalk(folder), recursive));
+		const out: TFile[] = [];
+		const walk = (f: TFolder) => {
+			for (const child of f.children) {
+				if (child instanceof TFile && paths.has(child.path)) out.push(child);
+				else if (recursive && child instanceof TFolder) walk(child);
+			}
+		};
+		walk(folder);
+		return out;
 	}
 
 	openPicker() {
@@ -366,8 +497,7 @@ export default class ImportwisePlugin extends Plugin {
 			cleanup();
 			const sources = picked.map((f): Source => ({ name: f.name, size: f.size, read: () => f.arrayBuffer() }));
 			if (!sources.length) return;
-			if (sources.length === 1) void this.importOne(sources[0]);
-			else void this.importMany(sources, this.settings.folder);
+			this.handlePickedSources(sources);
 		}, { once: true });
 		input.addEventListener('cancel', cleanup, { once: true });
 		input.click();
@@ -405,12 +535,14 @@ export default class ImportwisePlugin extends Plugin {
 		const progress = new Notice(`Importing ${sources.length} documents…`, 0);
 		const failed: string[] = [];
 		let done = 0;
+		let first: TFile | undefined;
 		try {
 			for (const source of sources) {
 				if (!isDocxName(source.name)) { failed.push(`${source.name} (not a .docx file)`); continue; }
 				try {
 					const doc = this.convert(toBytes(await source.read()), source.name);
-					await this.writeNote(source, doc, { name: safeName(baseName(source.name)), folder, addProperties: this.settings.addProperties });
+					const written = await this.writeNote(source, doc, { name: this.noteNameFor(source, doc), folder, addProperties: this.settings.addProperties });
+					if (!first) first = written;
 					done++;
 					progress.setMessage(`Importing documents… ${done} of ${sources.length}`);
 				} catch (e) {
@@ -422,8 +554,14 @@ export default class ImportwisePlugin extends Plugin {
 			progress.hide();
 			this.busy = false;
 		}
-		const where = folder ? ` in ${folder}` : '';
-		new Notice(`Imported ${done} of ${sources.length} documents${where}.${failed.length ? `\nNot imported: ${failed.join('; ')}` : ''}`, 15000);
+		const message = batchSummaryText(done, sources.length, folder, failed);
+		if (!first) { new Notice(message, 15000); return; }
+		const fragment = createFragment();
+		fragment.appendText(message);
+		let notice: Notice | undefined;
+		const firstNote = first;
+		renderOpenFirstNote(fragment, () => { notice?.hide(); void this.app.workspace.getLeaf(false).openFile(firstNote); });
+		notice = new Notice(fragment, 15000);
 	}
 
 	private reportError(name: string, e: unknown) {
@@ -440,7 +578,7 @@ export default class ImportwisePlugin extends Plugin {
 		const notePath = normalizePath(uniquePath(folder, safeName(opts.name), exists));
 		const links = new Map<number, string>();
 		for (const m of doc.result.media) links.set(m.id, await this.saveImage(m, notePath));
-		const content = buildNote(doc.result, doc.core, { addProperties: opts.addProperties, sourceName: source.name }, (id) => links.get(id) ?? '');
+		const content = buildNote(doc.result, doc.core, { addProperties: opts.addProperties, sourceName: source.name, imported: opts.addProperties ? this.today() : undefined }, (id) => links.get(id) ?? '');
 		return this.app.vault.create(notePath, content);
 	}
 
@@ -562,11 +700,13 @@ class ImportwiseSettingTab extends PluginSettingTab {
 				build: (st) => st.addToggle((t) => t.setValue(s.keepRevisions).onChange(async (v) => { s.keepRevisions = v; await save(); })) },
 			{ name: 'Equations as LaTeX', desc: 'Word equations become $…$ and $$…$$ math. Off: plain text.', visible: () => pro,
 				build: (st) => st.addToggle((t) => t.setValue(s.equationsAsLatex).onChange(async (v) => { s.equationsAsLatex = v; await save(); })) },
+			{ name: 'Note name template', desc: 'Used for Pro imports. {{name}} is the file name, {{title}} the Word title, {{author}} the author, {{date}} the day you import. Example: {{date}} {{title}}.', visible: () => pro,
+				build: (st) => st.addText((t) => t.setPlaceholder('{{name}}').setValue(s.nameTemplate).onChange(async (v) => { s.nameTemplate = v.trim() || '{{name}}'; await save(); })) },
 		);
 
 		const gateState = () => this.buyGate?.current ?? 'unknown';
 		const buyRows: Row[] = [
-			{ name: 'Importwise Pro', desc: 'Adds batch import, comments, tracked changes and equations as LaTeX. US$12 once. Not on sale yet.', visible: () => !pro && !CHECKOUT_READY },
+			{ name: 'Importwise Pro', desc: 'Adds batch import, comments, tracked changes, equations as LaTeX and a note-name template. US$12 once. Not on sale yet.', visible: () => !pro && !CHECKOUT_READY },
 			{ name: 'Checking region…', visible: () => CHECKOUT_READY && !pro && gateState() === 'unknown' },
 			{ name: 'Importwise Pro', desc: 'Couldn\'t check your region. Reopen settings later to try again.', visible: () => CHECKOUT_READY && !pro && gateState() === 'error' },
 			{ name: 'Get Importwise Pro', desc: GET_PRO_DESC,
@@ -620,8 +760,10 @@ class ImportwiseSettingTab extends PluginSettingTab {
 				build: (st) => st.addButton((b) => b.setButtonText('Import…').onClick(() => this.plugin.openPicker())) },
 			{ name: 'Folder for new notes', desc: 'Leave empty to use the vault root. Images are saved where your attachment setting says.',
 				build: (st) => st.addText((t) => t.setPlaceholder('Vault root').setValue(s.folder).onChange(async (v) => { s.folder = v.trim(); await save(); })) },
-			{ name: 'Add document properties', desc: 'Title, author and dates from Word, plus the source file name, as note properties.',
+			{ name: 'Add document properties', desc: 'Title, author, dates and keywords from Word, the source file name, and the day you imported, as note properties.',
 				build: (st) => st.addToggle((t) => t.setValue(s.addProperties).onChange(async (v) => { s.addProperties = v; await save(); })) },
+			{ name: 'Import Word files dropped onto a note', desc: 'Drop a .docx onto an open note to import it. Off: Obsidian copies the file into the vault. Dropping several documents uses batch import.',
+				build: (st) => st.addToggle((t) => t.setValue(s.dropToImport).onChange(async (v) => { s.dropToImport = v; await save(); })) },
 			{ name: 'Title style becomes a heading', desc: 'Text in Word\'s Title style becomes a level 1 heading. Off: bold text.',
 				build: (st) => st.addToggle((t) => t.setValue(s.titleAsHeading).onChange(async (v) => { s.titleAsHeading = v; await save(); })) },
 			{ name: 'Keep underline', desc: 'Underlined text is wrapped in <u>…</u>, which Obsidian shows as underline.',

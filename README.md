@@ -2,7 +2,7 @@
 
 Import Word documents (.docx) into Obsidian as clean Markdown notes. Works on desktop and mobile, with no Pandoc, no account and no upload: the file is converted on your device.
 
-**Optional payments.** **Free:** import one Word document at a time, with headings, lists, tables, pictures, footnotes and links, no time limit. **Pro** (US$12 once, plus tax where applicable; no subscription) adds batch import of several files or a whole folder, and keeps Word comments, tracked changes and equations (as CriticMarkup and LaTeX). Without Pro, comments are left out, tracked changes come in as accepted text and equations as plain text.
+**Optional payments.** **Free:** import one Word document at a time, with headings, lists, tables, pictures, footnotes and links, no time limit. **Pro** (US$12 once, plus tax where applicable; no subscription) adds batch import of several files or a whole folder, a note-name template, and keeps Word comments, tracked changes and equations (as CriticMarkup and LaTeX). Without Pro, comments are left out, tracked changes come in as accepted text and equations as plain text. Choosing several files still shows the list, and you can import the first document for free.
 
 **[Product page](https://formchime.com/importwise/)** · **[Buy Importwise Pro – US$12 once](https://formchime.com/importwise/#pro)** · Install free: Settings → Community plugins → Browse → "Importwise". After you buy, paste the license key under Settings → Importwise → License key and press **Activate**.
 
@@ -26,7 +26,7 @@ To install by hand instead, download `main.js`, `manifest.json` and `styles.css`
 | Web links and links to headings in the document | Markdown links and `[[#Heading]]` links |
 | Quote styles, text boxes | `>` quotes |
 | Code styles or monospace paragraphs | Fenced code blocks |
-| Title, author and dates (File → Properties) | Note properties (can be turned off) |
+| Title, author, dates and keywords (File → Properties) | Note properties, plus the day you imported (can be turned off) |
 
 Markdown characters in your text, such as `*`, `_`, `#`, `[`, `$` and `|`, are escaped, so text never turns into formatting, tags or links by accident.
 
@@ -34,10 +34,10 @@ Not imported: charts and SmartArt (the import tells you how many were left out),
 
 ## How to use it
 
-1. Run **Importwise: Import a Word document** from the command palette, or click the ribbon icon.
+1. Run **Importwise: Import a Word document** from the command palette, or click the ribbon icon. You can also drop a `.docx` onto an open note.
 2. Choose a `.docx` file on this device, or one that is already in your vault. You can also right-click a `.docx` file in the file explorer and choose **Import as note**.
-3. Check the preview: word count, what was found, and anything that could not be imported. Change the note name or folder if you like. When the document has comments, tracked changes or equations, **See Importwise Pro** is shown next to that note. Choosing it opens the Pro section of settings and leaves the note unwritten; run Importwise again after you activate.
-4. Press **Import**.
+3. Check the preview: word count, what was found, the path that will be written, and anything that could not be imported. Change the note name or folder if you like. When the document has comments, tracked changes or equations, **See Importwise Pro** is shown next to that note. Choosing it keeps the preview open so Import still writes the note.
+4. Press **Import**. The notice has **Open note** if you want to jump to it.
 
 **Upgrade to Pro or enter license key** opens Settings → Importwise at the Pro section. It is not shown while Pro is active.
 
@@ -47,7 +47,8 @@ Importwise never overwrites a note. If the name is taken, it adds a number (`Rep
 
 Importwise Pro is a one-time purchase of US$12 (plus tax where it applies), with no subscription. Details and the buy button are on the [Importwise page](https://formchime.com/importwise/#pro). It adds:
 
-- **Batch import**: pick several `.docx` files, or right-click a folder and choose **Import all Word documents here**.
+- **Batch import**: pick several `.docx` files, drop several onto a note, or right-click a folder and choose **Import all Word documents here** or **Import Word documents here and in subfolders**. You see the list first, then **Import all**. The notice can open the first note.
+- **Note name template**: `{{name}}`, `{{title}}`, `{{author}}` and `{{date}}`.
 - **Comments** as CriticMarkup comments next to the text they belong to: `{>>Author: comment<<}`.
 - **Tracked changes** as CriticMarkup suggestions: `{++inserted++}` and `{--deleted--}`. Without Pro, tracked changes are imported as accepted (the current text).
 - **Equations as LaTeX** (`$…$` and `$$…$$`). Without Pro, equations are imported as plain text.
