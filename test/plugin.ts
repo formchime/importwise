@@ -21,6 +21,20 @@ const buttons = (el: MockEl): MockEl[] => {
 };
 const BUNDLE_URL = 'https://formchime.com/obsidian-bundle/';
 const PAID_LINE = 'Paid? Polar emails your license key. Paste it into License key below and press Activate. No email? Check spam or sign in at polar.sh/formchime/portal.';
+const SIBLING_HINT = 'Moving other files?';
+const siblingLinks = (el: MockEl) => el.querySelectorAll('a').filter((a) => (a.attrs.href ?? '').startsWith('obsidian://show-plugin?id='));
+const assertSiblingHint = (el: MockEl, where: string) => {
+	const hints = el.querySelectorAll('.importwise-sibling-hint');
+	assert(hints.length === 1, `${where}: one sibling hint, got ${hints.length}`);
+	const links = siblingLinks(hints[0]!);
+	assert(links.length === 2, `${where}: two plugin links`);
+	assert(links[0]!.attrs.href === 'obsidian://show-plugin?id=binderwise' && links[0]!.textContent === 'Binderwise', `${where}: Binderwise link`);
+	assert(links[1]!.attrs.href === 'obsidian://show-plugin?id=sheetwise' && links[1]!.textContent === 'Sheetwise', `${where}: Sheetwise link`);
+	assert(allText(hints[0]!).includes('imports Scrivener projects') && allText(hints[0]!).includes('imports Excel/CSV'), `${where}: ${allText(hints[0]!)}`);
+};
+const assertNoSiblingHint = (el: MockEl, where: string) => {
+	assert(el.querySelectorAll('.importwise-sibling-hint').length === 0 && !allText(el).includes(SIBLING_HINT), `${where}: no sibling hint`);
+};
 
 void (async () => {
 	const app = new App();
@@ -62,6 +76,7 @@ void (async () => {
 	const researchOffer = buttons(researchPreview.contentEl).filter((b) => b.textContent === 'See Importwise Pro');
 	assert(researchOffer.length === 1 && !researchOffer[0]!.hasClass('mod-cta'), 'equation fixture shows a normal See Importwise Pro button');
 	assert(/This document has \d+ equations that Pro keeps\./.test(allText(researchPreview.contentEl)), allText(researchPreview.contentEl));
+	assertSiblingHint(researchPreview.contentEl, 'preview');
 	// Free import of a document with equations: the Imported notice offers Pro, once.
 	const importBtn = buttons(researchPreview.contentEl).find((b) => b.textContent === 'Import');
 	assert(importBtn, 'import button');
@@ -71,6 +86,7 @@ void (async () => {
 	const offerNotice = notices[offerAt] ?? '';
 	assert(/Imported “Research\.docx” as Research/.test(offerNotice), offerNotice);
 	assert(/This document had \d+ equations that Importwise Pro \(US\$12 once\) keeps\./.test(offerNotice), offerNotice);
+	assert(offerNotice.includes(SIBLING_HINT) && offerNotice.includes('Binderwise') && offerNotice.includes('Sheetwise'), offerNotice);
 	assert(noticeTimeouts[offerAt] === 15000, `offer timeout ${noticeTimeouts[offerAt]}`);
 	const seeImported = noticeButtons.slice(offerButtonsAt).filter((b) => b.text === 'See Importwise Pro');
 	const dismissImported = noticeButtons.slice(offerButtonsAt).filter((b) => b.text === "Don't show again");
@@ -95,6 +111,7 @@ void (async () => {
 	await sessionImport.click();
 	assert(notices[sessionNotices]?.startsWith('Imported '), notices[sessionNotices] ?? '');
 	assert(!/Importwise Pro \(US\$12 once\)/.test(notices[sessionNotices] ?? ''), 'once per session');
+	assert(!(notices[sessionNotices] ?? '').includes(SIBLING_HINT), 'sibling hint follows the once-per-session offer');
 	assert(!noticeButtons.slice(sessionAt).some((b) => b.text === 'See Importwise Pro'), 'no second See Importwise Pro');
 	// Don't show again is saved, and a later session does not offer.
 	plugin.importOfferShown = false;
@@ -112,6 +129,7 @@ void (async () => {
 	await dismissedImport.click();
 	assert(notices[dismissedNotices]?.startsWith('Imported '), notices[dismissedNotices] ?? '');
 	assert(!noticeButtons.slice(dismissedAt).some((b) => b.text === 'See Importwise Pro' || b.text === "Don't show again"), 'dismissed import has no offer');
+	assert(!(notices[dismissedNotices] ?? '').includes(SIBLING_HINT), 'dismissed import has no sibling hint');
 	// Free multi-file workflow: a non-destructive list, nothing written until the first document is imported.
 	const before = app.vault.files.size;
 	const sourceB = { name: 'Notes.docx', size: data.byteLength, read: async () => buf };
@@ -119,6 +137,7 @@ void (async () => {
 	const batchPreview = openedModals.at(-1);
 	assert(batchPreview instanceof BatchModal, 'several files open the batch preview');
 	assert(allText(batchPreview.contentEl).includes('Importing several documents at once is part of Importwise Pro'), allText(batchPreview.contentEl));
+	assertSiblingHint(batchPreview.contentEl, 'free batch');
 	assert(allText(batchPreview.contentEl).includes('Research.docx') && allText(batchPreview.contentEl).includes('Notes.docx'), allText(batchPreview.contentEl));
 	assert(!buttons(batchPreview.contentEl).some((b) => b.textContent === 'Import all'), 'free batch has no Import all');
 	assert(buttons(batchPreview.contentEl).some((b) => b.textContent === 'Import the first document'), 'free batch can import the first document');
@@ -227,6 +246,7 @@ void (async () => {
 	assert(proBatch instanceof BatchModal, 'pro batch opens the list');
 	assert(buttons(proBatch.contentEl).some((b) => b.textContent === 'Import all'), 'pro batch can import all');
 	assert(!allText(proBatch.contentEl).includes('Importing several documents at once is part of Importwise Pro'), 'pro batch has no free gate');
+	assertNoSiblingHint(proBatch.contentEl, 'pro batch');
 	const importAll = buttons(proBatch.contentEl).find((b) => b.textContent === 'Import all');
 	await importAll!.click();
 	assert(proApp.vault.getFiles().some((f) => f.path.startsWith('ProBatch/') && f.extension === 'md'), 'Import all writes notes');
@@ -241,6 +261,7 @@ void (async () => {
 	assert(plainPreview instanceof PreviewModal, 'plain import opens a preview');
 	assert(!buttons(plainPreview.contentEl).some((b) => b.textContent === 'See Importwise Pro'), allText(plainPreview.contentEl));
 	assert(!allText(plainPreview.contentEl).includes('that Pro keeps'), 'no offer line without pro content');
+	assertNoSiblingHint(plainPreview.contentEl, 'plain preview');
 
 	// 2 comments and 1 equation (no shipped fixture has that exact mix): the offer lists only those.
 	// See Importwise Pro stays in the preview and Import still writes the note.
@@ -256,6 +277,7 @@ void (async () => {
 	const filesBeforeOffer = app.vault.getFiles().filter((f) => f.extension === 'md').length;
 	shaped.open();
 	assert(allText(shaped.contentEl).includes('This document has 2 comments and 1 equation that Pro keeps.'), allText(shaped.contentEl));
+	assertSiblingHint(shaped.contentEl, 'shaped preview');
 	const seePro = buttons(shaped.contentEl).find((b) => b.textContent === 'See Importwise Pro');
 	assert(seePro && !seePro.hasClass('mod-cta'), 'See Importwise Pro is not a call-to-action button');
 	const openedAt = opened.length;
@@ -284,6 +306,7 @@ void (async () => {
 	const proPreview = openedModals.at(-1);
 	assert(openedModals.length === proModals + 1 && proPreview instanceof PreviewModal, 'pro import opens a preview');
 	assert(!buttons(proPreview.contentEl).some((b) => b.textContent === 'See Importwise Pro'), 'pro user sees no offer even when the file has equations');
+	assertNoSiblingHint(proPreview.contentEl, 'pro preview');
 
 	type RowItem = { name: string; desc?: string; visible?: () => boolean };
 	interface Tab {
@@ -299,6 +322,7 @@ void (async () => {
 		assert(settingRows().some((r) => r.name === name), `missing plugin link ${name}`);
 	}
 	assert(settingRows().some((r) => r.name === 'Import Word files dropped onto a note'), 'drop setting');
+	assert(tab.getSettingDefinitions().some((g) => (g as { heading?: string }).heading === 'More from FormChime'), 'settings heading More from FormChime');
 	assert(settingRows().some((r) => r.name === 'Note name template'), 'template setting listed');
 	assert(settingRows().find((r) => r.name === 'Note name template')?.visible?.() === false, 'template hidden without Pro');
 	const buyRow = () => settingRows().find((r) => r.name === 'Get Importwise Pro');

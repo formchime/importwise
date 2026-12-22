@@ -10,6 +10,9 @@
 .importwise-preview .importwise-pro-offer p { margin: 0; flex: 1 1 14em; font-size: var(--font-ui-small); }
 .importwise-preview .importwise-pro-offer .importwise-preview-next { flex: 1 1 100%; color: var(--text-muted); }
 .importwise-preview .importwise-pro-offer button { flex: none; }
+.importwise-preview .importwise-sibling-hint,
+.notice .importwise-sibling-hint { margin: var(--size-4-2) 0 0; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+.importwise-sibling-hint a { color: var(--text-accent); }
 .importwise-preview-text { margin: var(--size-4-2) 0; }
 .importwise-preview-text summary { cursor: pointer; color: var(--text-muted); font-size: var(--font-ui-small); }
 .importwise-preview-text pre { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-ui-smaller); background: var(--background-secondary); border-radius: var(--radius-s); padding: var(--size-4-2); user-select: text; }
