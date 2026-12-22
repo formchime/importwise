@@ -2,6 +2,9 @@
 
 Import Word documents (.docx) into Obsidian as clean Markdown notes. Works on desktop and mobile, with no Pandoc, no account and no upload: the file is converted on your device.
 
+![Importwise before and after](https://formchime.com/assets/obsidian-gifs/importwise-before-after.gif)
+*Before → after: a .docx file that can't be opened or searched inside Obsidian becomes an editable Markdown note with properties, headings, and lists.*
+
 ![Import preview: the dialog lists the comment, tracked changes and equation that the free version leaves out and Pro keeps](docs/preview-modal.png)
 
 ![The imported note with Word document properties](docs/imported-note.png)
