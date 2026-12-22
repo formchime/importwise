@@ -24,6 +24,7 @@ import { obsidianHttpGetJson } from './license/obsidianHttp';
 import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/deviceLabel';
 import { proConsentIsShown, scrollProSectionIntoView, upgradeCommandShown } from './proScroll';
 import { SEE_PRO_LABEL, importOfferText, renderImportOffer } from './importOffer';
+import { renderSiblingHint } from './siblingHint';
 
 interface Settings {
 	folder: string;
@@ -96,7 +97,7 @@ function linkBundlePrice(descEl: HTMLElement, openUrl: (url: string) => void): v
 	descEl.appendText(full.slice(at + BUNDLE_PRICE.length));
 }
 
-/** Other Smallbench Labs plugins, shown as plain links in settings (static, no network). */
+/** Other FormChime plugins, shown as plain links in settings (static, no network). */
 const MORE_PLUGINS = [
 	{ id: 'docxwise', name: 'Docxwise', desc: 'Export notes to clean .docx files without Pandoc.' },
 	{ id: 'passagewise', name: 'Passagewise', desc: 'Import ebook highlights into one note per book, without duplicates.' },
@@ -193,6 +194,7 @@ export class PreviewModal extends Modal {
 				}
 				contentEl.querySelector<HTMLElement>('.mod-cta')?.focus();
 			});
+			renderSiblingHint(contentEl);
 		}
 		const destEl = contentEl.createEl('p', { cls: 'importwise-destination', text: destinationText(this.destination()) });
 		const refreshDest = () => { destEl.setText(destinationText(this.destination())); };
@@ -237,6 +239,7 @@ export class PreviewModal extends Modal {
 							},
 						});
 						this.plugin.importOfferShown = true;
+						renderSiblingHint(fragment);
 					}
 					notice = new Notice(fragment, offer ? 15000 : 10000);
 					if (this.plugin.settings.openAfter) await this.app.workspace.getLeaf(false).openFile(file);
@@ -288,6 +291,7 @@ export class BatchModal extends Modal {
 					}
 				});
 			}
+			renderSiblingHint(contentEl);
 		}
 		const buttons = new Setting(contentEl)
 			.addButton((b) => b.setButtonText('Cancel').onClick(() => this.close()));
@@ -775,7 +779,7 @@ class ImportwiseSettingTab extends PluginSettingTab {
 			name: p.name, desc: p.desc,
 			build: (st: Setting) => st.addButton((b) => b.setButtonText('View').onClick(() => { window.open(`obsidian://show-plugin?id=${p.id}`); })),
 		}));
-		return [{ rows: general }, { heading: 'Pro', rows: this.proRows() }, { heading: 'More from Smallbench Labs', rows: more }];
+		return [{ rows: general }, { heading: 'Pro', rows: this.proRows() }, { heading: 'More from FormChime', rows: more }];
 	}
 
 	private static fill(st: Setting, r: Row): void | (() => void) {

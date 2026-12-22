@@ -451,6 +451,11 @@ test('Network: only Polar (license) and the formchime.com region check; no telem
 	}
 	const main = readFileSync(join(root, 'src/main.ts'), 'utf8');
 	eq((main.match(/requestUrl\(/g) ?? []).length, 1, 'one requestUrl call (license POST)');
+	const hint = readFileSync(join(root, 'src/siblingHint.ts'), 'utf8');
+	has(hint, 'obsidian://show-plugin?id=');
+	has(hint, 'binderwise');
+	has(hint, 'sheetwise');
+	assert(!/fetch\(|requestUrl\(|XMLHttpRequest/.test(hint), 'sibling hint makes no network call');
 });
 
 test('Manifest, versions and package agree; listing rules', () => {
@@ -464,7 +469,8 @@ test('Manifest, versions and package agree; listing rules', () => {
 	eq(manifest.version, pkg.version);
 	eq(versions[pkg.version], manifest.minAppVersion);
 	eq(manifest.isDesktopOnly, false);
-	eq(manifest.author, 'Smallbench Labs');
+	eq(manifest.author, 'FormChime');
+	eq(manifest.authorUrl, 'https://github.com/formchime');
 	const main = readFileSync(join(root, 'src/main.ts'), 'utf8');
 	for (const m of main.matchAll(/id: '([a-z0-9-]+)'/g)) {
 		assert(!m[1]!.includes('importwise'), `command id ${m[1]} includes the plugin id`);
@@ -482,9 +488,12 @@ test('README says "not on sale yet" exactly while checkout is closed', () => {
 
 test('README discloses payments, accounts, network use and static cross-links', () => {
 	const r = readFileSync(join(root, 'README.md'), 'utf8');
-	for (const s of ['Optional payments', 'api.polar.sh', 'at most once a day', '/api/region', 'no telemetry', 'More from Smallbench Labs', 'support@formchime.com', 'MIT', 'See Importwise Pro', 'The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.'])
+	for (const s of ['Optional payments', 'api.polar.sh', 'at most once a day', '/api/region', 'no telemetry', 'More from FormChime', 'support@formchime.com', 'MIT', 'See Importwise Pro', 'The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.'])
 		assert(r.toLowerCase().includes(s.toLowerCase()), `README is missing "${s}"`);
+	has(r, '![Import preview: the dialog lists the comment, tracked changes and equation that the free version leaves out and Pro keeps](docs/preview-modal.png)');
+	has(r, '![The imported note with Word document properties](docs/imported-note.png)');
 	assert(!/gmail\.com/i.test(r), 'no private email');
+	assert(!r.includes('More from Smallbench Labs'), 'README settings heading uses FormChime');
 	const lic = readFileSync(join(root, 'LICENSE'), 'utf8');
 	has(lic, 'Copyright (c) 2026 Smallbench Labs');
 });

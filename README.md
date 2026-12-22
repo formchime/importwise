@@ -2,6 +2,10 @@
 
 Import Word documents (.docx) into Obsidian as clean Markdown notes. Works on desktop and mobile, with no Pandoc, no account and no upload: the file is converted on your device.
 
+![Import preview: the dialog lists the comment, tracked changes and equation that the free version leaves out and Pro keeps](docs/preview-modal.png)
+
+![The imported note with Word document properties](docs/imported-note.png)
+
 **Optional payments.** **Free:** import one Word document at a time, with headings, lists, tables, pictures, footnotes and links, no time limit. **Pro** (US$12 once, plus tax where applicable; no subscription) adds batch import of several files or a whole folder, a note-name template, and keeps Word comments, tracked changes and equations (as CriticMarkup and LaTeX). Without Pro, comments are left out, tracked changes come in as accepted text and equations as plain text. Choosing several files still shows the list, and you can import the first document for free.
 
 **[Product page](https://formchime.com/importwise/)** · **[Buy Importwise Pro – US$12 once](https://formchime.com/importwise/#pro)** · Install free: Settings → Community plugins → Browse → "Importwise". After you buy, paste the license key under Settings → Importwise → License key and press **Activate**.
@@ -71,9 +75,9 @@ No account is needed to use the plugin. Buying Pro happens on Polar's checkout p
 
 The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.
 
-## More from Smallbench Labs
+## More from FormChime
 
-The settings tab has a **More from Smallbench Labs** section with plain links to our other plugins (Docxwise, Passagewise and Streakwise). It is static text inside the plugin's own settings: nothing is loaded from the internet and nothing is tracked.
+The settings tab has a **More from FormChime** section with plain links to our other plugins (Docxwise, Passagewise and Streakwise). It is static text inside the plugin's own settings: nothing is loaded from the internet and nothing is tracked.
 
 ## Privacy
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7
+
+- README shows the import preview and the imported note.
+- The plugin author and the settings heading are FormChime.
+- Free Pro prompts add one line: Binderwise imports Scrivener projects, Sheetwise imports Excel/CSV. The names open those plugins in Obsidian. Nothing is sent.
+
 ## 0.1.6
 
 - The import preview shows the note path that will be written. If that name is taken, it says the numbered name and that nothing is overwritten. After import, the notice has Open note.

@@ -1,5 +1,6 @@
 // Import-notice Pro line (0.1.5): when it shows, its text, and its two buttons. No Obsidian, no network.
 import { DONT_SHOW_AGAIN_LABEL, IMPORT_OFFER_SESSION_KEY, ImportOfferInput, SEE_PRO_LABEL, importOfferText, renderImportOffer } from '../src/importOffer';
+import { BINDERWISE_URL, SHEETWISE_URL, SIBLING_HINT_TEXT, renderSiblingHint } from '../src/siblingHint';
 
 let fails = 0;
 const ok = (c: boolean, name: string) => { console.log(`${c ? 'PASS' : 'FAIL'} ${name}`); if (!c) fails++; };
@@ -25,6 +26,7 @@ class El {
 	createEl(tag: string, o?: { cls?: string; text?: string; attr?: Record<string, string> }): El {
 		const n = new El(); n.tag = tag; n.cls = o?.cls ?? ''; n.text = o?.text ?? ''; n.attrs = { ...(o?.attr ?? {}) }; this.children.push(n); return n;
 	}
+	appendText(t: string): void { this.text += t; }
 	addEventListener(_t: 'click', fn: () => void): void { this.l.push(fn); }
 	click(): void { for (const f of this.l) f(); }
 }
@@ -39,6 +41,16 @@ ok(buttons[0]?.cls === 'mod-cta' && buttons[1]?.cls === '', 'See Pro is the call
 ok(buttons.every((b) => b.attrs.type === 'button' && !('style' in b.attrs)), 'type=button, no inline style');
 buttons[0]?.click(); buttons[1]?.click();
 ok(opened === 1 && dismissed === 1, 'buttons call open and dismiss');
+
+const hintRoot = new El();
+renderSiblingHint(hintRoot);
+const hint = hintRoot.children[0];
+const hintLinks = hint?.children.filter((n) => n.tag === 'a') ?? [];
+ok(hintRoot.children.length === 1 && hint?.cls === 'importwise-sibling-hint' && hint.tag === 'p', 'one sibling hint line');
+ok(hintLinks.length === 2 && hintLinks[0]?.text === 'Binderwise' && hintLinks[0]?.attrs.href === BINDERWISE_URL, 'Binderwise plugin link');
+ok(hintLinks[1]?.text === 'Sheetwise' && hintLinks[1]?.attrs.href === SHEETWISE_URL, 'Sheetwise plugin link');
+ok((hint?.text ?? '') === 'Moving other files?  imports Scrivener projects,  imports Excel/CSV.', 'plain-text sibling sentence around the two links');
+ok(SIBLING_HINT_TEXT === 'Moving other files? Binderwise imports Scrivener projects, Sheetwise imports Excel/CSV.', 'specified sibling sentence');
 
 if (fails) { console.log(`${fails} failed`); process.exit(1); }
 console.log('importOffer: all passed');
