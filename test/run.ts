@@ -488,7 +488,7 @@ test('README says "not on sale yet" exactly while checkout is closed', () => {
 
 test('README discloses payments, accounts, network use and static cross-links', () => {
 	const r = readFileSync(join(root, 'README.md'), 'utf8');
-	for (const s of ['Optional payments', 'api.polar.sh', 'at most once a day', '/api/region', 'no telemetry', 'More from FormChime', 'support@formchime.com', 'MIT', 'See Importwise Pro', 'The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.'])
+	for (const s of ['Optional payments', 'api.polar.sh', 'at most once a day', '/api/region', 'no telemetry', 'More from FormChime', 'support@formchime.com', 'MIT', 'See Importwise Pro', 'The Pro settings row mentions the six-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.'])
 		assert(r.toLowerCase().includes(s.toLowerCase()), `README is missing "${s}"`);
 	has(r, '![Import preview: the dialog lists the comment, tracked changes and equation that the free version leaves out and Pro keeps](docs/preview-modal.png)');
 	has(r, '![The imported note with Word document properties](docs/imported-note.png)');

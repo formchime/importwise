@@ -76,7 +76,7 @@ Pro is not sold in Japan. After you buy, Polar emails you a license key; paste i
 
 No account is needed to use the plugin. Buying Pro happens on Polar's checkout page (Polar is the merchant of record), which asks for an email address for the receipt and license key.
 
-The Pro settings row mentions the four-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.
+The Pro settings row mentions the six-plugin bundle as plain text with a link to formchime.com. Nothing is loaded from the internet.
 
 ## More from FormChime
 
@@ -127,6 +127,6 @@ Other plugins from FormChime, each with a free version:
 - [Sheetwise](https://formchime.com/sheetwise/): imports an Excel or CSV file as a Markdown table and exports a Markdown table to `.xlsx`. [Guide](https://formchime.com/excel-to-obsidian/)
 - [Mapwise](https://formchime.com/mapwise/): shows a note as a mind map built from its headings and lists. [Guide](https://formchime.com/obsidian-mind-map/)
 
-Using more than one? The [Obsidian Pro bundle](https://formchime.com/obsidian-bundle/) unlocks Streakwise, Docxwise, Passagewise and Importwise Pro for US$39 once instead of US$55.
+Using more than one? The [Obsidian Pro bundle](https://formchime.com/obsidian-bundle/) unlocks all six Pro licenses (Importwise, Binderwise, Sheetwise, Passagewise, Streakwise and Docxwise) for US$39 once instead of US$76.
 
 See how all seven plugins fit together in order (01–07): [FormChime Obsidian Workflow](https://formchime.com/obsidian-workflow/).

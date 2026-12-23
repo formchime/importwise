@@ -27,9 +27,10 @@ const assertSiblingHint = (el: MockEl, where: string) => {
 	const hints = el.querySelectorAll('.importwise-sibling-hint');
 	assert(hints.length === 1, `${where}: one sibling hint, got ${hints.length}`);
 	const links = siblingLinks(hints[0]!);
-	assert(links.length === 2, `${where}: two plugin links`);
+	assert(links.length === 3, `${where}: three plugin links`);
 	assert(links[0]!.attrs.href === 'obsidian://show-plugin?id=binderwise' && links[0]!.textContent === 'Binderwise', `${where}: Binderwise link`);
 	assert(links[1]!.attrs.href === 'obsidian://show-plugin?id=sheetwise' && links[1]!.textContent === 'Sheetwise', `${where}: Sheetwise link`);
+	assert(links[2]!.attrs.href === 'obsidian://show-plugin?id=passagewise' && links[2]!.textContent === 'Passagewise', `${where}: Passagewise link`);
 	assert(allText(hints[0]!).includes('imports Scrivener projects') && allText(hints[0]!).includes('imports Excel/CSV'), `${where}: ${allText(hints[0]!)}`);
 };
 const assertNoSiblingHint = (el: MockEl, where: string) => {
@@ -86,7 +87,7 @@ void (async () => {
 	const offerNotice = notices[offerAt] ?? '';
 	assert(/Imported “Research\.docx” as Research/.test(offerNotice), offerNotice);
 	assert(/This document had \d+ equations that Importwise Pro \(US\$12 once\) keeps\./.test(offerNotice), offerNotice);
-	assert(offerNotice.includes(SIBLING_HINT) && offerNotice.includes('Binderwise') && offerNotice.includes('Sheetwise'), offerNotice);
+	assert(offerNotice.includes(SIBLING_HINT) && offerNotice.includes('Binderwise') && offerNotice.includes('Sheetwise') && offerNotice.includes('Passagewise'), offerNotice);
 	assert(noticeTimeouts[offerAt] === 15000, `offer timeout ${noticeTimeouts[offerAt]}`);
 	const seeImported = noticeButtons.slice(offerButtonsAt).filter((b) => b.text === 'See Importwise Pro');
 	const dismissImported = noticeButtons.slice(offerButtonsAt).filter((b) => b.text === "Don't show again");
@@ -349,7 +350,7 @@ void (async () => {
 	(window as unknown as { open: (u: string) => void }).open = (u: string) => { openedUrls.push(u); };
 	tab.display();
 	const bundle = tab.containerEl.querySelector('.iw-bundle-link');
-	assert(bundle?.attrs.href === BUNDLE_URL && bundle.textContent === 'US$39 once instead of US$55', `bundle link ${bundle?.attrs.href} ${bundle?.textContent}`);
+	assert(bundle?.attrs.href === BUNDLE_URL && bundle.textContent === 'US$39 once instead of US$76', `bundle link ${bundle?.attrs.href} ${bundle?.textContent}`);
 	assert(allText(tab.containerEl).includes('US$39'), 'rendered description includes the bundle price');
 	const consentBox = tab.containerEl.querySelector('input');
 	assert(consentBox, 'consent checkbox');

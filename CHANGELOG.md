@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8
+
+- The US$39 Obsidian Pro Bundle now covers all six Pro licenses (Importwise, Binderwise, Sheetwise, Passagewise, Streakwise and Docxwise), US$39 once instead of US$76. The Get Pro row and README say so.
+- The free-user line under Pro prompts also mentions Passagewise (ebook highlights). Nothing is sent.
+
 ## 0.1.7
 
 - README shows the import preview and the imported note.

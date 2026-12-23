@@ -1,6 +1,6 @@
 // Import-notice Pro line (0.1.5): when it shows, its text, and its two buttons. No Obsidian, no network.
 import { DONT_SHOW_AGAIN_LABEL, IMPORT_OFFER_SESSION_KEY, ImportOfferInput, SEE_PRO_LABEL, importOfferText, renderImportOffer } from '../src/importOffer';
-import { BINDERWISE_URL, SHEETWISE_URL, SIBLING_HINT_TEXT, renderSiblingHint } from '../src/siblingHint';
+import { BINDERWISE_URL, PASSAGEWISE_URL, SHEETWISE_URL, SIBLING_HINT_TEXT, renderSiblingHint } from '../src/siblingHint';
 
 let fails = 0;
 const ok = (c: boolean, name: string) => { console.log(`${c ? 'PASS' : 'FAIL'} ${name}`); if (!c) fails++; };
@@ -47,10 +47,11 @@ renderSiblingHint(hintRoot);
 const hint = hintRoot.children[0];
 const hintLinks = hint?.children.filter((n) => n.tag === 'a') ?? [];
 ok(hintRoot.children.length === 1 && hint?.cls === 'importwise-sibling-hint' && hint.tag === 'p', 'one sibling hint line');
-ok(hintLinks.length === 2 && hintLinks[0]?.text === 'Binderwise' && hintLinks[0]?.attrs.href === BINDERWISE_URL, 'Binderwise plugin link');
+ok(hintLinks.length === 3 && hintLinks[0]?.text === 'Binderwise' && hintLinks[0]?.attrs.href === BINDERWISE_URL, 'Binderwise plugin link');
 ok(hintLinks[1]?.text === 'Sheetwise' && hintLinks[1]?.attrs.href === SHEETWISE_URL, 'Sheetwise plugin link');
-ok((hint?.text ?? '') === 'Moving other files?  imports Scrivener projects,  imports Excel/CSV.', 'plain-text sibling sentence around the two links');
-ok(SIBLING_HINT_TEXT === 'Moving other files? Binderwise imports Scrivener projects, Sheetwise imports Excel/CSV.', 'specified sibling sentence');
+ok(hintLinks[2]?.text === 'Passagewise' && hintLinks[2]?.attrs.href === PASSAGEWISE_URL, 'Passagewise plugin link');
+ok((hint?.text ?? '') === 'Moving other files?  imports Scrivener projects,  imports Excel/CSV,  imports ebook highlights.', 'plain-text sibling sentence around the three links');
+ok(SIBLING_HINT_TEXT === 'Moving other files? Binderwise imports Scrivener projects, Sheetwise imports Excel/CSV, Passagewise imports ebook highlights.', 'specified sibling sentence');
 
 if (fails) { console.log(`${fails} failed`); process.exit(1); }
 console.log('importOffer: all passed');
