@@ -338,7 +338,7 @@ void (async () => {
 	};
 	await settle('show');
 	assert(buyRow()?.visible?.() === true, 'buy row visible when the region is allowed');
-	assert(buyRow()?.desc?.includes('US$39') && buyRow()?.desc?.includes('Using more than one FormChime plugin?'), buyRow()?.desc ?? '');
+	assert(buyRow()?.desc?.includes('US$39') && buyRow()?.desc?.includes('Or choose the Obsidian Pro Bundle') && buyRow()?.desc?.includes('includes Importwise Pro'), buyRow()?.desc ?? '');
 	await settle('hide');
 	assert(buyRow()?.visible?.() === false, 'buy row hidden when the region is blocked');
 	await settle('error');
@@ -350,7 +350,7 @@ void (async () => {
 	(window as unknown as { open: (u: string) => void }).open = (u: string) => { openedUrls.push(u); };
 	tab.display();
 	const bundle = tab.containerEl.querySelector('.iw-bundle-link');
-	assert(bundle?.attrs.href === BUNDLE_URL && bundle.textContent === 'US$39 once instead of US$76', `bundle link ${bundle?.attrs.href} ${bundle?.textContent}`);
+	assert(bundle?.attrs.href === BUNDLE_URL && bundle.textContent === 'Obsidian Pro Bundle (6 plugins, US$39 once)', `bundle link ${bundle?.attrs.href} ${bundle?.textContent}`);
 	assert(allText(tab.containerEl).includes('US$39'), 'rendered description includes the bundle price');
 	const consentBox = tab.containerEl.querySelector('input');
 	assert(consentBox, 'consent checkbox');

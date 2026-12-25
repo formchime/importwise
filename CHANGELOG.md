@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- The Get Pro row in settings now offers the Obsidian Pro Bundle as a clear alternative: six Pro licenses, including Importwise Pro, US$39 once. Buying Importwise Pro on its own stays US$12. The README Pro section says the same.
+
 ## 0.1.8
 
 - The US$39 Obsidian Pro Bundle now covers all six Pro licenses (Importwise, Binderwise, Sheetwise, Passagewise, Streakwise and Docxwise), US$39 once instead of US$76. The Get Pro row and README say so.

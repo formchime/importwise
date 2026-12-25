@@ -64,6 +64,8 @@ Each Pro feature can be switched off in settings. The free features will stay fr
 
 Pro is not sold in Japan. After you buy, Polar emails you a license key; paste it into the plugin's settings and press **Activate**. One key works on up to 5 devices. The product page is at <https://formchime.com/importwise/>.
 
+Or choose the [Obsidian Pro Bundle](https://formchime.com/obsidian-bundle/): US$39 once, including Importwise Pro and the Pro licenses of Streakwise, Docxwise, Passagewise, Binderwise and Sheetwise. Bought separately, those six Pro licenses are US$76.
+
 ## Network use
 
 - Importing never uses the network. Documents are converted on your device and are never uploaded. A file picked with **Choose a .docx file on this device…** is read once in memory and is not copied into the vault.
@@ -127,6 +129,6 @@ Other plugins from FormChime, each with a free version:
 - [Sheetwise](https://formchime.com/sheetwise/): imports an Excel or CSV file as a Markdown table and exports a Markdown table to `.xlsx`. [Guide](https://formchime.com/excel-to-obsidian/)
 - [Mapwise](https://formchime.com/mapwise/): shows a note as a mind map built from its headings and lists. [Guide](https://formchime.com/obsidian-mind-map/)
 
-Using more than one? The [Obsidian Pro bundle](https://formchime.com/obsidian-bundle/) unlocks all six Pro licenses (Importwise, Binderwise, Sheetwise, Passagewise, Streakwise and Docxwise) for US$39 once instead of US$76.
+Or choose the [Obsidian Pro Bundle](https://formchime.com/obsidian-bundle/): US$39 once, including Importwise Pro and the Pro licenses of Streakwise, Docxwise, Passagewise, Binderwise and Sheetwise. Bought separately, those six Pro licenses are US$76.
 
 See how all seven plugins fit together in order (01–07): [FormChime Obsidian Workflow](https://formchime.com/obsidian-workflow/).

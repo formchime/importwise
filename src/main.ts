@@ -62,8 +62,8 @@ const DEFAULTS: Settings = {
 
 /** Static sentence on the Get Pro row. The price phrase links to the bundle page; nothing is fetched. */
 const BUNDLE_URL = 'https://formchime.com/obsidian-bundle/';
-const BUNDLE_PRICE = 'US$39 once instead of US$76';
-const GET_PRO_DESC = 'Batch import, comments, tracked changes, LaTeX equations and a note-name template. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan. Using more than one FormChime plugin? All six Pro licenses (Importwise, Binderwise, Sheetwise, Passagewise, Streakwise, Docxwise) are US$39 once instead of US$76.';
+const BUNDLE_PRICE = 'Obsidian Pro Bundle (6 plugins, US$39 once)';
+const GET_PRO_DESC = 'Batch import, comments, tracked changes, LaTeX equations and a note-name template. US$12 once (plus tax), all future updates, 5 devices, 14-day refund; not sold in Japan. Or choose the Obsidian Pro Bundle (6 plugins, US$39 once), which includes Importwise Pro. Bought separately, the six Pro licenses are US$76.';
 const PAID_HINT = 'Paid? Polar emails your license key. Paste it into License key below and press Activate. No email? Check spam or sign in at polar.sh/formchime/portal.';
 /** Shown in the preview when See Importwise Pro is clicked. The preview stays open so Import still writes the note. */
 const PREVIEW_FINISH_FIRST = 'Finish this import first. After it is written, open Settings → Importwise to get Pro or enter your license key.';
