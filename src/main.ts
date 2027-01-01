@@ -25,6 +25,10 @@ import { appLocalStore, buildDeviceLabel, getDeviceCode } from './license/device
 import { proConsentIsShown, scrollProSectionIntoView, upgradeCommandShown } from './proScroll';
 import { SEE_PRO_LABEL, importOfferText, renderImportOffer } from './importOffer';
 import { renderSiblingHint } from './siblingHint';
+import {
+	OBSIDIAN_BUNDLE_URL, appendBundleButton, renderComparisonTable, renderLicenseFeedback,
+	renderMilestoneNotice, shouldShowMilestoneOffer,
+} from './upgradeUi';
 
 interface Settings {
 	folder: string;
@@ -42,6 +46,8 @@ interface Settings {
 	nameTemplate: string;
 	/** The Pro line in the import notice was turned off with "Don't show again". */
 	importOfferDismissed: boolean;
+	freeUseCount: number;
+	milestoneOfferDismissed: boolean;
 	license: LicenseCache;
 }
 
@@ -57,6 +63,8 @@ const DEFAULTS: Settings = {
 	dropToImport: true,
 	nameTemplate: '{{name}}',
 	importOfferDismissed: false,
+	freeUseCount: 0,
+	milestoneOfferDismissed: false,
 	license: { ...EMPTY_LICENSE },
 };
 
@@ -242,6 +250,29 @@ export class PreviewModal extends Modal {
 						renderSiblingHint(fragment);
 					}
 					notice = new Notice(fragment, offer ? 15000 : 10000);
+					if (!this.plugin.isPro()) {
+						this.plugin.settings.freeUseCount = (this.plugin.settings.freeUseCount ?? 0) + 1;
+						if (!offer && shouldShowMilestoneOffer({
+							isPro: false,
+							dismissed: this.plugin.settings.milestoneOfferDismissed,
+							freeUseCount: this.plugin.settings.freeUseCount,
+							threshold: 3,
+						})) {
+							this.plugin.settings.milestoneOfferDismissed = true;
+							const mFrag = createFragment();
+							let mNotice: Notice | undefined;
+							renderMilestoneNotice(mFrag, {
+								text: "You've imported 3 Word documents with Importwise. Pro adds batch folder import, Word comments, tracked changes & LaTeX equations — US$12 once, or all 6 FormChime plugins for US$39.",
+								proLabel: 'Get Importwise Pro',
+							}, {
+								openPro: () => { mNotice?.hide(); this.plugin.openProSettings(); },
+								openBundle: () => { mNotice?.hide(); window.open(OBSIDIAN_BUNDLE_URL); },
+								dismiss: () => { mNotice?.hide(); },
+							});
+							mNotice = new Notice(mFrag, 14000);
+						}
+						void this.plugin.saveSettings();
+					}
 					if (this.plugin.settings.openAfter) await this.app.workspace.getLeaf(false).openFile(file);
 				} catch (e) {
 					console.error('Importwise: import failed', e);
@@ -709,6 +740,28 @@ class ImportwiseSettingTab extends PluginSettingTab {
 		);
 
 		const gateState = () => this.buyGate?.current ?? 'unknown';
+		if (!pro) {
+			rows.push({
+				name: 'Free vs Pro',
+				build: (st) => {
+					renderComparisonTable(st.infoEl, {
+						proTitle: 'Importwise Pro (US$12 once)',
+						freeItems: [
+							'Single .docx import (headings, lists, tables, images, footnotes, links)',
+							'Drag & drop .docx onto a note',
+							'Word document properties as YAML',
+							'Desktop & mobile, offline',
+						],
+						proItems: [
+							'Batch import multiple files or a whole folder',
+							'Keep Word comments as CriticMarkup',
+							'Keep tracked changes (insertions & deletions)',
+							'Word equations as LaTeX ($…$ / $…$) & note-name templates',
+						],
+					});
+				},
+			});
+		}
 		const buyRows: Row[] = [
 			{ name: 'Importwise Pro', desc: 'Adds batch import, comments, tracked changes, equations as LaTeX and a note-name template. US$12 once. Not on sale yet.', visible: () => !pro && !CHECKOUT_READY },
 			{ name: 'Checking region…', visible: () => CHECKOUT_READY && !pro && gateState() === 'unknown' },
@@ -731,8 +784,9 @@ class ImportwiseSettingTab extends PluginSettingTab {
 						}
 						return opened;
 					}, openUrl);
+					const bundleRow = appendBundleButton(st.infoEl, openUrl);
 					this.renderPaidGuidance(st.infoEl);
-					return () => block.remove();
+					return () => { block.remove(); bundleRow.remove(); };
 				} },
 		];
 		const keyFirst = !!lic.state.key;
@@ -748,10 +802,30 @@ class ImportwiseSettingTab extends PluginSettingTab {
 				.addButton((b) => b.setButtonText('Activate').setCta().onClick(async () => {
 					if (!this.keyDraft) { new Notice('Paste your license key first.'); return; }
 					b.setDisabled(true);
-					await lic.activate(this.keyDraft, this.plugin.deviceLabel);
-					this.refresh();
+					try {
+						await lic.activate(this.keyDraft, this.plugin.deviceLabel);
+						if (lic.isPro()) new Notice('Importwise Pro activated! All Pro features are now unlocked.');
+						else new Notice(`Couldn't activate license key: ${lic.state.message || 'Please check the key and try again.'}`, 8000);
+					} finally {
+						b.setDisabled(false);
+						this.refresh();
+					}
 				}))
-				.addButton((b) => b.setButtonText('Remove').onClick(async () => { await lic.clear(); this.refresh(); })) });
+				.addButton((b) => b.setButtonText('Remove').onClick(async () => { await lic.clear(); new Notice('License key removed.'); this.refresh(); })) });
+		if (pro || lic.state.status === 'invalid' || (lic.state.key && lic.state.message)) {
+			rows.push({
+				name: 'License status',
+				build: (st) => {
+					renderLicenseFeedback(st.infoEl, {
+						isPro: pro,
+						status: lic.state.status,
+						message: lic.state.message ?? '',
+						graceDaysLeft: lic.graceDaysLeft(),
+						hasKey: !!lic.state.key,
+					});
+				},
+			});
+		}
 		if (keyFirst) rows.push(...buyRows);
 		return rows;
 	}
@@ -779,6 +853,7 @@ class ImportwiseSettingTab extends PluginSettingTab {
 			name: p.name, desc: p.desc,
 			build: (st: Setting) => st.addButton((b) => b.setButtonText('View').onClick(() => { window.open(`obsidian://show-plugin?id=${p.id}`); })),
 		}));
+
 		return [{ rows: general }, { heading: 'Pro', rows: this.proRows() }, { heading: 'More from FormChime', rows: more }];
 	}
 
